@@ -109,7 +109,7 @@ void main() {
         expect(
           source.resolvedStreamUrl,
           'https://media.example.com:8920/jellyfin/videos/item-42/master.m3u8'
-          '?MediaSourceId=src-1',
+          '?MediaSourceId=src-1&api_key=secret-token-123',
         );
       },
     );

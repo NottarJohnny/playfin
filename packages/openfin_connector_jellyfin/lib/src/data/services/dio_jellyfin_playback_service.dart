@@ -9,6 +9,7 @@ import '../client/jellyfin_dio_error_mapper.dart';
 import '../dtos/jellyfin_items_envelope_dto.dart';
 import '../dtos/jellyfin_media_segment_dto.dart';
 import '../dtos/jellyfin_playback_info_dto.dart';
+import '../mappers/jellyfin_cast_device_profile_builder.dart';
 import '../mappers/jellyfin_libmpv_device_profile_builder.dart';
 import '../mappers/jellyfin_media_segment_mapper.dart';
 import '../mappers/jellyfin_next_episode_resolver.dart';
@@ -97,11 +98,19 @@ final class DioJellyfinPlaybackService implements JellyfinPlaybackService {
           'MediaSourceId': request.mediaSourceId!.trim(),
         if (request.maxStreamingBitrate != null)
           'MaxStreamingBitrate': request.maxStreamingBitrate,
-        'DeviceProfile': JellyfinLibmpvDeviceProfileBuilder.build(
-          maxStreamingBitrate: request.maxStreamingBitrate,
-          maxVideoHeight: request.maxVideoHeight,
-          forceTranscoding: request.forceTranscoding,
-        ),
+        'DeviceProfile':
+            request.profileTarget == JellyfinPlaybackProfileTarget.libmpv
+            ? JellyfinLibmpvDeviceProfileBuilder.build(
+                maxStreamingBitrate: request.maxStreamingBitrate,
+                maxVideoHeight: request.maxVideoHeight,
+                forceTranscoding: request.forceTranscoding,
+              )
+            : JellyfinCastDeviceProfileBuilder.build(
+                target: request.profileTarget,
+                maxStreamingBitrate: request.maxStreamingBitrate,
+                maxVideoHeight: request.maxVideoHeight,
+                forceTranscoding: request.forceTranscoding,
+              ),
       };
 
       final Response<Object?> response = await dioClient.post<Object?>(

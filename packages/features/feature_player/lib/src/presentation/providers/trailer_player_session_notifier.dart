@@ -53,6 +53,7 @@ final class TrailerPlayerSessionNotifier
   final TrailerPlaybackIntent intent;
 
   OpenfinPlayerEngine? _engine;
+  PlayerDeviceControlService? _deviceControlService;
   StreamSubscription<PlayerEngineState>? _engineStateSubscription;
   Timer? _hudHideTimer;
   bool _isClosed = false;
@@ -64,6 +65,10 @@ final class TrailerPlayerSessionNotifier
   @override
   TrailerPlayerViewState build() {
     _engine = ref.read(playerEngineFactoryProvider).createEngine();
+    // Capture device control service synchronously so `_cleanupResources` can
+    // still release wakelock after `ref.onDispose` without calling `ref.read`
+    // on a disposed Ref.
+    _deviceControlService = ref.read(playerDeviceControlServiceProvider);
     _engineStateSubscription = _engine!.stateStream.listen(_handleEngineState);
 
     ref.onDispose(() {
@@ -376,9 +381,12 @@ final class TrailerPlayerSessionNotifier
   }
 
   Future<void> _setWakelock(bool isEnabled) async {
-    final PlayerDeviceControlService deviceControlService = ref.read(
-      playerDeviceControlServiceProvider,
-    );
+    final PlayerDeviceControlService? deviceControlService =
+        _deviceControlService ??
+        (ref.mounted ? ref.read(playerDeviceControlServiceProvider) : null);
+    if (deviceControlService == null) {
+      return;
+    }
     await deviceControlService.setWakelock(
       SetPlayerWakelockRequest(isEnabled: isEnabled),
     );

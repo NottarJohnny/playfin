@@ -1,4 +1,4 @@
-# ADR-0011 — Hybrid Media Detail Trailer Playback & Jellyfin Watch-Status Invariance
+# ADR-0012 — Hybrid Media Detail Trailer Playback & Jellyfin Watch-Status Invariance
 
 - **Status:** Accepted
 - **Date:** 2026-12-12

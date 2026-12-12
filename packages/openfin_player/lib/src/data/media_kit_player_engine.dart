@@ -128,6 +128,19 @@ final class MediaKitPlayerEngine implements OpenfinPlayerEngine {
       }
       await _setNativeSubtitleVisibility(false);
 
+      // WHY: Adaptive HD YouTube trailers split video and audio into separate
+      // URLs. Setting `audio-files` before `_player.open(...)` tells `libmpv`
+      // to synchronize the external audio track natively; clearing `audio-files`
+      // to `''` on regular opens ensures a previous trailer's audio stream can
+      // never bleed into a subsequent Jellyfin movie or episode.
+      final String? trimmedExternalAudioUrl = request.externalAudioUrl?.trim();
+      if (trimmedExternalAudioUrl != null &&
+          trimmedExternalAudioUrl.isNotEmpty) {
+        await _setNativeProperty('audio-files', trimmedExternalAudioUrl);
+      } else {
+        await _setNativeProperty('audio-files', '');
+      }
+
       final Media playableMedia = Media(
         request.streamUrl,
         httpHeaders: request.httpHeaders.isEmpty ? null : request.httpHeaders,
@@ -136,7 +149,21 @@ final class MediaKitPlayerEngine implements OpenfinPlayerEngine {
             : null,
       );
 
-      await _player.setPlaylistMode(PlaylistMode.none);
+      // Apply looping mode (`PlaylistMode.single` for seamless ambient trailer
+      // loops), initial software engine volume (`0.0` for muted ambient
+      // previews), and playback rate before opening the stream so the first
+      // rendered frame never emits an audible pop.
+      await _player.setPlaylistMode(
+        request.loop ? PlaylistMode.single : PlaylistMode.none,
+      );
+      await _player.setVolume(
+        request.initialVolume
+            .clamp(
+              SetPlayerEngineVolumeRequest.minVolume,
+              SetPlayerEngineVolumeRequest.maxVolume,
+            )
+            .toDouble(),
+      );
       await _player.setRate(request.initialPlaybackSpeed);
       await _player.open(playableMedia, play: request.autoPlay);
 
@@ -371,6 +398,36 @@ final class MediaKitPlayerEngine implements OpenfinPlayerEngine {
       return _playbackFailure(
         actionType: request.actionType,
         technicalMessage: 'media_kit failed to update playback speed.',
+        cause: caughtError,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  @override
+  Future<ActionResult> setVolume(SetPlayerEngineVolumeRequest request) async {
+    if (_isDisposed) {
+      return _disposedFailure(request.actionType);
+    }
+    if (!request.isValid) {
+      return ActionResult.failure(
+        actionType: request.actionType,
+        status: ResultStatus.validationError,
+        error: const OpenfinError(
+          code: OpenfinErrorCodes.playerInvalidVolume,
+          localizationKey: OpenfinErrorLocalizationKeys.playerInvalidVolume,
+          technicalMessage:
+              'Player engine volume must be between 0.0 and 100.0.',
+        ),
+      );
+    }
+    try {
+      await _player.setVolume(request.volume);
+      return ActionResult.success(actionType: request.actionType);
+    } on Object catch (caughtError, stackTrace) {
+      return _playbackFailure(
+        actionType: request.actionType,
+        technicalMessage: 'media_kit failed to update software volume.',
         cause: caughtError,
         stackTrace: stackTrace,
       );

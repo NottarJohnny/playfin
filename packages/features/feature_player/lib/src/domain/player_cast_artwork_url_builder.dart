@@ -43,8 +43,15 @@ abstract final class PlayerCastArtworkUrlBuilder {
         ? canonicalBase
         : '$canonicalBase/';
     final Uri baseUri = Uri.parse(baseWithSlash);
-    final String relativeImagePath = intent.isSeries
-        ? 'Items/$targetItemId/Images/Backdrop/0'
+    final String? trimmedEpisodeId = intent.episodeId?.trim();
+    final bool hasValidEpisodeId =
+        intent.isSeries &&
+        trimmedEpisodeId != null &&
+        trimmedEpisodeId.isNotEmpty &&
+        !trimmedEpisodeId.contains('/') &&
+        !trimmedEpisodeId.contains('\\');
+    final String relativeImagePath = hasValidEpisodeId
+        ? 'Items/$trimmedEpisodeId/Images/Primary'
         : 'Items/$targetItemId/Images/Backdrop/0';
     final Uri resolvedUri = baseUri.resolve(relativeImagePath);
     final String? trimmedToken = accessToken?.trim();

@@ -273,8 +273,8 @@ final class OpenfinCastBridge: NSObject, FlutterStreamHandler {
        let legibleGroup = item.asset.mediaSelectionGroup(forMediaCharacteristic: .legible) {
       if disableSubtitles {
         item.select(nil, in: legibleGroup)
-      } else if let idx = subtitleTrackId, idx > 0, idx <= legibleGroup.options.count {
-        item.select(legibleGroup.options[idx - 1], in: legibleGroup)
+      } else if let trackIndex = subtitleTrackId, trackIndex > 0, trackIndex <= legibleGroup.options.count {
+        item.select(legibleGroup.options[trackIndex - 1], in: legibleGroup)
       }
       result(true)
       return

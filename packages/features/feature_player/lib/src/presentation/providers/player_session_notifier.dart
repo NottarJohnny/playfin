@@ -2960,6 +2960,7 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
       return;
     }
     final CastSessionState previousCastState = state.castSessionState;
+    final Duration previousPosition = state.effectivePosition;
     final bool wasConnected = previousCastState.isConnected;
     final bool isNowConnected = nextCastState.isConnected;
 
@@ -2989,8 +2990,13 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
     );
 
     if (!wasConnected && isNowConnected && !_isCastHandoffInProgress) {
+      // WHY: Capture `previousPosition` before `state.castSessionState`
+      // transitions to connected so external AirPlay connections initiated from
+      // iOS Control Center (where `_pendingCastHandoffPosition == null`)
+      // preserve the local engine's exact playback position instead of reading
+      // `nextCastState.position` (`Duration.zero`).
       final Duration handoffPosition =
-          _pendingCastHandoffPosition ?? state.effectivePosition;
+          _pendingCastHandoffPosition ?? previousPosition;
       final bool handoffAutoPlay = _pendingCastHandoffAutoPlay;
       _pendingCastHandoffPosition = null;
       unawaited(

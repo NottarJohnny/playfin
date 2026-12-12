@@ -7,13 +7,17 @@ import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.Build
 import android.util.Rational
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import kotlin.math.roundToInt
 
 /**
- * Host Android [FlutterActivity] exposing Openfin's native player bridges:
+ * Host Android [FlutterFragmentActivity] exposing Openfin's native player
+ * bridges (PiP, Volume, and Google Cast).
+ *
+ * Uses [FlutterFragmentActivity] as required by the Google Cast SDK's
+ * `CastContext` / `MediaRouter` lifecycle.
  *
  * - `MethodChannel("com.openfin.openfin_mobile/pip")`:
  *   - API 26+ (Android 8.0+): supports manual [enterPictureInPictureMode].
@@ -23,14 +27,18 @@ import kotlin.math.roundToInt
  * - `MethodChannel("com.openfin.openfin_mobile/volume")`:
  *   - Reads and updates `AudioManager.STREAM_MUSIC` without showing Android's
  *     system volume toast so Openfin's Liquid Glass volume bar stays clean.
+ * - `MethodChannel("com.openfin.openfin_mobile/cast")` &
+ *   `EventChannel("com.openfin.openfin_mobile/cast_events")`:
+ *   - Google Cast receiver discovery, session handoff, and remote control.
  */
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     companion object {
         private const val PIP_CHANNEL = "com.openfin.openfin_mobile/pip"
         private const val VOLUME_CHANNEL = "com.openfin.openfin_mobile/volume"
     }
 
     private var pipChannel: MethodChannel? = null
+    private var castBridge: OpenfinCastBridge? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -132,6 +140,15 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        castBridge?.dispose()
+        castBridge = OpenfinCastBridge(this, flutterEngine.dartExecutor.binaryMessenger)
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        castBridge?.dispose()
+        castBridge = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     override fun onPictureInPictureModeChanged(

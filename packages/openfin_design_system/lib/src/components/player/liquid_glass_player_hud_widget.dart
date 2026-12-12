@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../tokens/openfin_spacing.dart';
 import 'player_anchored_popover_menu_widget.dart';
 import 'player_bottom_bar_widget.dart';
+import 'player_buffering_indicator_widget.dart';
 import 'player_center_controls_widget.dart';
 import 'player_feedback_pill_widget.dart';
 import 'player_gesture_level_indicator_widget.dart';
@@ -82,6 +83,7 @@ final class _LiquidGlassPlayerHudWidgetState
         lockedMessage: contract.controlsLockedMessage,
         onTapScreen: contract.onTapLockedScreen,
         onUnlock: contract.onToggleLock,
+        isBuffering: contract.isBuffering,
       );
     }
 
@@ -161,6 +163,7 @@ final class _LiquidGlassPlayerHudWidgetState
                       onBack: contract.onBack,
                       onLock: contract.onToggleLock,
                       onEnterPip: contract.onEnterPip,
+                      castData: contract.castData,
                     ),
                     Expanded(
                       child: PlayerCenterControlsWidget(
@@ -205,6 +208,16 @@ final class _LiquidGlassPlayerHudWidgetState
             ),
           ),
         ],
+
+        // Persistent centered zero-blur buffering spinner when the HUD is
+        // auto-hidden so users always see loading/buffering feedback while
+        // single-tap gestures continue passing through to toggle the HUD.
+        if (!contract.isHudVisible && contract.isBuffering)
+          const Positioned.fill(
+            child: IgnorePointer(
+              child: Center(child: PlayerBufferingIndicatorWidget()),
+            ),
+          ),
 
         // Floating Skip Segment pill (Intro / Outro / Recap), suppressed while
         // the Up Next card or a popover menu occupies the bottom-right corner.

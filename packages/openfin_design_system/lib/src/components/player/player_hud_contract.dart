@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'player_hud_cast_data.dart';
 import 'player_hud_feedback_pill_data.dart';
 import 'player_hud_gesture_indicator_data.dart';
 import 'player_hud_popover_option_data.dart';
@@ -69,6 +70,7 @@ final class PlayerHudContract {
     this.transientNoticeMessage,
     this.transientNoticeDismissTooltip,
     this.onDismissTransientNotice,
+    this.castData,
   });
 
   /// Formatted media title (`SxxExx — Episode Title` for TV episodes or movie
@@ -237,4 +239,7 @@ final class PlayerHudContract {
   /// Optional callback invoked when the user dismisses
   /// [transientNoticeMessage].
   final VoidCallback? onDismissTransientNotice;
+
+  /// Optional top-right Cast button state and action callback.
+  final PlayerHudCastData? castData;
 }

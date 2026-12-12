@@ -4,11 +4,16 @@ import '../../tokens/glass_surface_level.dart';
 import '../../tokens/openfin_radius.dart';
 import '../../tokens/openfin_spacing.dart';
 import '../surfaces/glass_surface_widget.dart';
+import 'player_buffering_indicator_widget.dart';
 import 'player_round_icon_button_widget.dart';
 
 /// Minimal Control Lock overlay intercepting all screen taps while locked and
 /// briefly revealing only the round Unlock button (with a compact status pill)
 /// when tapped.
+///
+/// When [isBuffering] is `true`, displays a centered zero-blur
+/// [PlayerBufferingIndicatorWidget] wrapped in [IgnorePointer] so buffering
+/// feedback remains visible even while controls are locked.
 final class PlayerLockedOverlayWidget extends StatelessWidget {
   /// Creates a [PlayerLockedOverlayWidget].
   const PlayerLockedOverlayWidget({
@@ -17,6 +22,7 @@ final class PlayerLockedOverlayWidget extends StatelessWidget {
     required this.lockedMessage,
     required this.onTapScreen,
     required this.onUnlock,
+    this.isBuffering = false,
     super.key,
   });
 
@@ -36,6 +42,9 @@ final class PlayerLockedOverlayWidget extends StatelessWidget {
   /// Invoked when the user taps the round Unlock button.
   final VoidCallback onUnlock;
 
+  /// Whether playback is currently loading or buffering.
+  final bool isBuffering;
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
@@ -45,42 +54,51 @@ final class PlayerLockedOverlayWidget extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTapScreen,
-      child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(OpenfinSpacing.medium),
-          child: Align(
-            alignment: Alignment.topRight,
-            child: isUnlockHintVisible
-                ? Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      GlassSurfaceWidget(
-                        level: GlassSurfaceLevel.elevated,
-                        borderRadius: OpenfinRadius.pill,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: OpenfinSpacing.small,
-                          vertical: OpenfinSpacing.extraSmall,
-                        ),
-                        child: Text(
-                          lockedMessage,
-                          style: textTheme.labelMedium?.copyWith(
-                            color: colorScheme.onSurface,
-                            fontWeight: FontWeight.w600,
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          if (isBuffering)
+            const IgnorePointer(
+              child: Center(child: PlayerBufferingIndicatorWidget()),
+            ),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(OpenfinSpacing.medium),
+              child: Align(
+                alignment: Alignment.topRight,
+                child: isUnlockHintVisible
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          GlassSurfaceWidget(
+                            level: GlassSurfaceLevel.elevated,
+                            borderRadius: OpenfinRadius.pill,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: OpenfinSpacing.small,
+                              vertical: OpenfinSpacing.extraSmall,
+                            ),
+                            child: Text(
+                              lockedMessage,
+                              style: textTheme.labelMedium?.copyWith(
+                                color: colorScheme.onSurface,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: OpenfinSpacing.extraSmall),
-                      PlayerRoundIconButtonWidget(
-                        icon: Icons.lock_open_rounded,
-                        tooltip: unlockTooltip,
-                        isActive: true,
-                        onPressed: onUnlock,
-                      ),
-                    ],
-                  )
-                : const SizedBox.shrink(),
+                          const SizedBox(width: OpenfinSpacing.extraSmall),
+                          PlayerRoundIconButtonWidget(
+                            icon: Icons.lock_open_rounded,
+                            tooltip: unlockTooltip,
+                            isActive: true,
+                            onPressed: onUnlock,
+                          ),
+                        ],
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ),
           ),
-        ),
+        ],
       ),
     );
   }

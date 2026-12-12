@@ -2269,6 +2269,18 @@ abstract class FeatureSettingsLocalizations {
   /// In en, this message translates to:
   /// **'Displays the Upcoming Series carousel in the Catalogue For You hub.'**
   String get flagSectionCatalogueUpcomingSeriesDescription;
+
+  /// Display title for the player.feature.cast feature flag.
+  ///
+  /// In en, this message translates to:
+  /// **'Video Casting (Chromecast & AirPlay)'**
+  String get flagPlayerFeatureCastTitle;
+
+  /// Description for the player.feature.cast feature flag.
+  ///
+  /// In en, this message translates to:
+  /// **'Enables the top-right Cast button in the video player to stream Jellyfin movies and episodes to Chromecast and AirPlay receivers.'**
+  String get flagPlayerFeatureCastDescription;
 }
 
 class _FeatureSettingsLocalizationsDelegate

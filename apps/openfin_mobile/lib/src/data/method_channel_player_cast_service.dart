@@ -1,0 +1,541 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:openfin_core/openfin_core.dart';
+
+/// Platform-channel implementation of [PlayerCastService] bridging Flutter to
+/// Android's `OpenfinCastBridge` (Google Cast SDK + MediaRouter) and iOS's
+/// `OpenfinCastBridge` (`AVRoutePickerView` / `AVPlayer` AirPlay + conditional
+/// Google Cast SDK).
+final class MethodChannelPlayerCastService implements PlayerCastService {
+  /// Creates a [MethodChannelPlayerCastService] with optional injectable
+  /// [methodChannel] and [eventChannel] for deterministic unit testing.
+  MethodChannelPlayerCastService({
+    MethodChannel? methodChannel,
+    EventChannel? eventChannel,
+  }) : _methodChannel =
+           methodChannel ?? const MethodChannel(castMethodChannelName),
+       _eventChannel =
+           eventChannel ?? const EventChannel(castEventChannelName) {
+    _attachEventStream();
+  }
+
+  /// Canonical Flutter MethodChannel name for Cast commands.
+  static const String castMethodChannelName = 'com.openfin.openfin_mobile/cast';
+
+  /// Canonical Flutter EventChannel name for Cast discovery and session events.
+  static const String castEventChannelName =
+      'com.openfin.openfin_mobile/cast_events';
+
+  final MethodChannel _methodChannel;
+  final EventChannel _eventChannel;
+  final StreamController<CastSessionState> _sessionController =
+      StreamController<CastSessionState>.broadcast();
+  final StreamController<List<CastDeviceDescriptor>> _devicesController =
+      StreamController<List<CastDeviceDescriptor>>.broadcast();
+
+  StreamSubscription<Object?>? _eventSubscription;
+  CastSessionState _currentSessionState = CastSessionState.disconnected;
+  List<CastDeviceDescriptor> _currentDiscoveredDevices =
+      const <CastDeviceDescriptor>[];
+  bool _isDisposed = false;
+
+  @override
+  Stream<CastSessionState> get sessionStateStream => _sessionController.stream;
+
+  @override
+  CastSessionState get currentSessionState => _currentSessionState;
+
+  @override
+  Stream<List<CastDeviceDescriptor>> get discoveredDevicesStream =>
+      _devicesController.stream;
+
+  @override
+  List<CastDeviceDescriptor> get currentDiscoveredDevices =>
+      _currentDiscoveredDevices;
+
+  @override
+  Future<ObjectResult<bool>> isCastSupported(
+    CheckCastSupportRequest request,
+  ) async {
+    try {
+      final bool? isSupported = await _methodChannel.invokeMethod<bool>(
+        'isCastSupported',
+      );
+      return ObjectResult<bool>.success(
+        actionType: request.actionType,
+        data: isSupported ?? false,
+      );
+    } on MissingPluginException {
+      return ObjectResult<bool>.success(
+        actionType: request.actionType,
+        data: false,
+      );
+    } on PlatformException catch (platformError, stackTrace) {
+      return ObjectResult<bool>.failure(
+        actionType: request.actionType,
+        error: _mapPlatformException(platformError, stackTrace),
+      );
+    } on Object catch (caughtError, stackTrace) {
+      return ObjectResult<bool>.failure(
+        actionType: request.actionType,
+        error: OpenfinError(
+          code: OpenfinErrorCodes.playerCastUnsupported,
+          localizationKey: OpenfinErrorLocalizationKeys.playerCastUnsupported,
+          technicalMessage: 'Failed to check Cast support: $caughtError',
+          cause: caughtError,
+          stackTrace: stackTrace,
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<ActionResult> startDiscovery(StartCastDiscoveryRequest request) async {
+    return _invokeCommand(
+      methodName: 'startDiscovery',
+      actionType: request.actionType,
+    );
+  }
+
+  @override
+  Future<ActionResult> stopDiscovery(StopCastDiscoveryRequest request) async {
+    return _invokeCommand(
+      methodName: 'stopDiscovery',
+      actionType: request.actionType,
+    );
+  }
+
+  @override
+  Future<ActionResult> connectDevice(ConnectCastDeviceRequest request) async {
+    final String trimmedId = request.deviceId.trim();
+    if (trimmedId.isEmpty) {
+      return ActionResult.failure(
+        actionType: request.actionType,
+        status: ResultStatus.validationError,
+        error: const OpenfinError(
+          code: OpenfinErrorCodes.playerCastDeviceUnreachable,
+          localizationKey:
+              OpenfinErrorLocalizationKeys.playerCastDeviceUnreachable,
+          technicalMessage: 'Cast deviceId must not be empty.',
+        ),
+      );
+    }
+    return _invokeCommand(
+      methodName: 'connectDevice',
+      actionType: request.actionType,
+      arguments: <String, Object?>{'deviceId': trimmedId},
+    );
+  }
+
+  @override
+  Future<ActionResult> disconnect(DisconnectCastSessionRequest request) async {
+    return _invokeCommand(
+      methodName: 'disconnect',
+      actionType: request.actionType,
+      arguments: <String, Object?>{
+        'stopRemotePlayback': request.stopRemotePlayback,
+      },
+    );
+  }
+
+  @override
+  Future<ActionResult> loadMedia(LoadCastMediaRequest request) async {
+    // WHY: ADR-0005 mandates HTTPS-only transport across all media streams so
+    // cleartext `http://` URLs can never be dispatched to Cast receivers.
+    final Uri? parsedUri = Uri.tryParse(request.mediaUrl.trim());
+    if (parsedUri == null ||
+        parsedUri.scheme.toLowerCase() != 'https' ||
+        parsedUri.host.isEmpty) {
+      final bool isCleartext =
+          OpenfinServerUrlValidator.isExplicitCleartextHttpUrl(
+            request.mediaUrl,
+          );
+      return ActionResult.failure(
+        actionType: request.actionType,
+        status: ResultStatus.validationError,
+        error: OpenfinError(
+          code: isCleartext
+              ? OpenfinErrorCodes.insecureHttpUrlRejected
+              : OpenfinErrorCodes.playerCastMediaLoadFailed,
+          localizationKey: isCleartext
+              ? OpenfinErrorLocalizationKeys.insecureHttpUrlRejected
+              : OpenfinErrorLocalizationKeys.playerCastMediaLoadFailed,
+          technicalMessage:
+              'Cast media URL must be a valid HTTPS URL (ADR-0005).',
+        ),
+      );
+    }
+
+    final List<Map<String, Object?>> serializedTracks = <Map<String, Object?>>[
+      for (final CastSubtitleTrackDescriptor track in request.subtitleTracks)
+        <String, Object?>{
+          'trackId': track.trackId,
+          'streamIndex': track.streamIndex,
+          'url': track.url,
+          'title': track.title,
+          'languageCode': track.languageCode,
+          'mimeType': track.mimeType,
+        },
+    ];
+
+    return _invokeCommand(
+      methodName: 'loadMedia',
+      actionType: request.actionType,
+      arguments: <String, Object?>{
+        'mediaUrl': parsedUri.toString(),
+        'contentType': request.contentType,
+        'title': request.title,
+        'subtitle': request.subtitle,
+        'artworkUrl': request.artworkUrl,
+        'startPositionMs': request.startPosition.inMilliseconds,
+        'autoPlay': request.autoPlay,
+        'subtitleTracks': serializedTracks,
+        'activeSubtitleTrackId': request.activeSubtitleTrackId,
+      },
+    );
+  }
+
+  @override
+  Future<ActionResult> play(CastPlaybackCommandRequest request) async {
+    return _invokeCommand(methodName: 'play', actionType: request.actionType);
+  }
+
+  @override
+  Future<ActionResult> pause(CastPlaybackCommandRequest request) async {
+    return _invokeCommand(methodName: 'pause', actionType: request.actionType);
+  }
+
+  @override
+  Future<ActionResult> seek(CastSeekRequest request) async {
+    if (request.position.isNegative) {
+      return ActionResult.failure(
+        actionType: request.actionType,
+        status: ResultStatus.validationError,
+        error: const OpenfinError(
+          code: OpenfinErrorCodes.playerInvalidSeekPosition,
+          localizationKey:
+              OpenfinErrorLocalizationKeys.playerInvalidSeekPosition,
+          technicalMessage: 'Cast seek position must not be negative.',
+        ),
+      );
+    }
+    return _invokeCommand(
+      methodName: 'seek',
+      actionType: request.actionType,
+      arguments: <String, Object?>{
+        'positionMs': request.position.inMilliseconds,
+      },
+    );
+  }
+
+  @override
+  Future<ActionResult> setVolume(CastSetVolumeRequest request) async {
+    if (!request.volume.isFinite ||
+        request.volume < 0.0 ||
+        request.volume > 1.0) {
+      return ActionResult.failure(
+        actionType: request.actionType,
+        status: ResultStatus.validationError,
+        error: const OpenfinError(
+          code: OpenfinErrorCodes.playerCastInvalidVolume,
+          localizationKey: OpenfinErrorLocalizationKeys.playerCastInvalidVolume,
+          technicalMessage: 'Cast volume must be between 0.0 and 1.0.',
+        ),
+      );
+    }
+    return _invokeCommand(
+      methodName: 'setVolume',
+      actionType: request.actionType,
+      arguments: <String, Object?>{'volume': request.volume},
+    );
+  }
+
+  @override
+  Future<ActionResult> selectTracks(CastSelectTracksRequest request) async {
+    return _invokeCommand(
+      methodName: 'selectTracks',
+      actionType: request.actionType,
+      arguments: <String, Object?>{
+        'audioTrackId': request.audioTrackId,
+        'subtitleTrackId': request.subtitleTrackId,
+        'disableSubtitles': request.disableSubtitles,
+      },
+    );
+  }
+
+  @override
+  Future<ActionResult> openAirPlayRoutePicker(
+    OpenAirPlayRoutePickerRequest request,
+  ) async {
+    return _invokeCommand(
+      methodName: 'openAirPlayRoutePicker',
+      actionType: request.actionType,
+    );
+  }
+
+  @override
+  Future<ActionResult> disposeService(
+    CastPlaybackCommandRequest request,
+  ) async {
+    if (_isDisposed) {
+      return ActionResult.success(actionType: request.actionType);
+    }
+    _isDisposed = true;
+    await _eventSubscription?.cancel();
+    _eventSubscription = null;
+    try {
+      await _methodChannel.invokeMethod<void>('disposeService');
+    } on Object {
+      // Best-effort native teardown during disposal.
+    }
+    await _sessionController.close();
+    await _devicesController.close();
+    return ActionResult.success(actionType: request.actionType);
+  }
+
+  void _attachEventStream() {
+    _eventSubscription = _eventChannel.receiveBroadcastStream().listen(
+      _handlePlatformEvent,
+      onError: (Object error, StackTrace stackTrace) {
+        if (_isDisposed) {
+          return;
+        }
+        // Keep the stream alive when the native EventChannel is unavailable
+        // (for example in headless tests).
+      },
+    );
+  }
+
+  void _handlePlatformEvent(Object? rawEvent) {
+    if (_isDisposed || rawEvent is! Map<Object?, Object?>) {
+      return;
+    }
+    final Object? eventType = rawEvent['type'];
+    if (eventType == 'devices') {
+      final Object? rawDevices = rawEvent['devices'];
+      if (rawDevices is List<Object?>) {
+        final List<CastDeviceDescriptor> parsed = <CastDeviceDescriptor>[
+          for (final Object? entry in rawDevices)
+            if (_parseDevice(entry) case final CastDeviceDescriptor device)
+              device,
+        ];
+        _currentDiscoveredDevices = List<CastDeviceDescriptor>.unmodifiable(
+          parsed,
+        );
+        _devicesController.add(_currentDiscoveredDevices);
+      }
+      return;
+    }
+
+    if (eventType == 'sessionState') {
+      final CastSessionState parsedState = _parseSessionState(rawEvent);
+      _currentSessionState = parsedState;
+      _sessionController.add(parsedState);
+    }
+  }
+
+  CastDeviceDescriptor? _parseDevice(Object? rawEntry) {
+    if (rawEntry is! Map<Object?, Object?>) {
+      return null;
+    }
+    final Object? rawId = rawEntry['id'];
+    final Object? rawName = rawEntry['name'];
+    if (rawId is! String ||
+        rawId.trim().isEmpty ||
+        rawName is! String ||
+        rawName.trim().isEmpty) {
+      return null;
+    }
+    final Object? rawProtocol = rawEntry['protocol'];
+    final CastProtocolType protocol = rawProtocol == 'airPlay'
+        ? CastProtocolType.airPlay
+        : CastProtocolType.googleCast;
+    final Object? rawModel = rawEntry['modelName'];
+    return CastDeviceDescriptor(
+      id: rawId.trim(),
+      name: rawName.trim(),
+      protocol: protocol,
+      modelName: rawModel is String && rawModel.trim().isNotEmpty
+          ? rawModel.trim()
+          : null,
+    );
+  }
+
+  CastSessionState _parseSessionState(Map<Object?, Object?> rawEvent) {
+    final CastConnectionState connectionState =
+        switch (rawEvent['connectionState']) {
+          'connecting' => CastConnectionState.connecting,
+          'connected' => CastConnectionState.connected,
+          'disconnecting' => CastConnectionState.disconnecting,
+          'error' => CastConnectionState.error,
+          _ => CastConnectionState.disconnected,
+        };
+
+    final CastPlaybackStatus playbackStatus =
+        switch (rawEvent['playbackStatus']) {
+          'buffering' => CastPlaybackStatus.buffering,
+          'playing' => CastPlaybackStatus.playing,
+          'paused' => CastPlaybackStatus.paused,
+          'completed' => CastPlaybackStatus.completed,
+          'error' => CastPlaybackStatus.error,
+          _ => CastPlaybackStatus.idle,
+        };
+
+    final CastDeviceDescriptor? connectedDevice = _parseDevice(
+      rawEvent['connectedDevice'],
+    );
+    final int positionMs = _parseInt(rawEvent['positionMs']) ?? 0;
+    final int durationMs = _parseInt(rawEvent['durationMs']) ?? 0;
+    final double volume = (_parseDouble(rawEvent['volume']) ?? 1.0).clamp(
+      0.0,
+      1.0,
+    );
+    final bool isMuted = rawEvent['isMuted'] == true;
+    final int? activeAudioTrackId = _parseInt(rawEvent['activeAudioTrackId']);
+    final int? activeSubtitleTrackId = _parseInt(
+      rawEvent['activeSubtitleTrackId'],
+    );
+    final Object? rawErrorCode = rawEvent['errorCode'];
+    final OpenfinError? error =
+        rawErrorCode is String && rawErrorCode.isNotEmpty
+        ? _mapErrorCode(
+            rawErrorCode,
+            rawEvent['errorMessage'] is String
+                ? rawEvent['errorMessage']! as String
+                : 'Cast session error ($rawErrorCode).',
+          )
+        : null;
+
+    return CastSessionState(
+      connectionState: connectionState,
+      playbackStatus: playbackStatus,
+      connectedDevice: connectedDevice,
+      position: Duration(milliseconds: positionMs < 0 ? 0 : positionMs),
+      duration: Duration(milliseconds: durationMs < 0 ? 0 : durationMs),
+      volume: volume,
+      isMuted: isMuted,
+      activeAudioTrackId: activeAudioTrackId,
+      activeSubtitleTrackId: activeSubtitleTrackId,
+      error: error,
+    );
+  }
+
+  Future<ActionResult> _invokeCommand({
+    required String methodName,
+    required ResultActionType actionType,
+    Map<String, Object?>? arguments,
+  }) async {
+    try {
+      await _methodChannel.invokeMethod<Object?>(methodName, arguments);
+      return ActionResult.success(actionType: actionType);
+    } on MissingPluginException catch (missingError, stackTrace) {
+      return ActionResult.failure(
+        actionType: actionType,
+        error: OpenfinError(
+          code: OpenfinErrorCodes.playerCastUnsupported,
+          localizationKey: OpenfinErrorLocalizationKeys.playerCastUnsupported,
+          technicalMessage:
+              'Cast platform channel is unavailable for $methodName.',
+          cause: missingError,
+          stackTrace: stackTrace,
+        ),
+      );
+    } on PlatformException catch (platformError, stackTrace) {
+      return ActionResult.failure(
+        actionType: actionType,
+        error: _mapPlatformException(platformError, stackTrace),
+      );
+    } on Object catch (caughtError, stackTrace) {
+      return ActionResult.failure(
+        actionType: actionType,
+        error: OpenfinError(
+          code: OpenfinErrorCodes.playerCastSessionLost,
+          localizationKey: OpenfinErrorLocalizationKeys.playerCastSessionLost,
+          technicalMessage: 'Cast command $methodName failed: $caughtError',
+          cause: caughtError,
+          stackTrace: stackTrace,
+        ),
+      );
+    }
+  }
+
+  OpenfinError _mapPlatformException(
+    PlatformException exception,
+    StackTrace stackTrace,
+  ) {
+    return _mapErrorCode(
+      exception.code,
+      exception.message ?? 'Cast platform error (${exception.code}).',
+      cause: exception,
+      stackTrace: stackTrace,
+    );
+  }
+
+  OpenfinError _mapErrorCode(
+    String code,
+    String technicalMessage, {
+    Object? cause,
+    StackTrace? stackTrace,
+  }) {
+    return switch (code) {
+      'PERMISSION_DENIED' => OpenfinError(
+        code: OpenfinErrorCodes.playerCastPermissionDenied,
+        localizationKey:
+            OpenfinErrorLocalizationKeys.playerCastPermissionDenied,
+        technicalMessage: technicalMessage,
+        cause: cause,
+        stackTrace: stackTrace,
+      ),
+      'DEVICE_UNREACHABLE' => OpenfinError(
+        code: OpenfinErrorCodes.playerCastDeviceUnreachable,
+        localizationKey:
+            OpenfinErrorLocalizationKeys.playerCastDeviceUnreachable,
+        technicalMessage: technicalMessage,
+        cause: cause,
+        stackTrace: stackTrace,
+      ),
+      'MEDIA_LOAD_FAILED' => OpenfinError(
+        code: OpenfinErrorCodes.playerCastMediaLoadFailed,
+        localizationKey: OpenfinErrorLocalizationKeys.playerCastMediaLoadFailed,
+        technicalMessage: technicalMessage,
+        cause: cause,
+        stackTrace: stackTrace,
+      ),
+      'SESSION_LOST' => OpenfinError(
+        code: OpenfinErrorCodes.playerCastSessionLost,
+        localizationKey: OpenfinErrorLocalizationKeys.playerCastSessionLost,
+        technicalMessage: technicalMessage,
+        cause: cause,
+        stackTrace: stackTrace,
+      ),
+      _ => OpenfinError(
+        code: OpenfinErrorCodes.playerCastUnsupported,
+        localizationKey: OpenfinErrorLocalizationKeys.playerCastUnsupported,
+        technicalMessage: technicalMessage,
+        cause: cause,
+        stackTrace: stackTrace,
+      ),
+    };
+  }
+
+  int? _parseInt(Object? rawValue) {
+    if (rawValue is int) {
+      return rawValue;
+    }
+    if (rawValue is num) {
+      return rawValue.toInt();
+    }
+    return null;
+  }
+
+  double? _parseDouble(Object? rawValue) {
+    if (rawValue is double) {
+      return rawValue;
+    }
+    if (rawValue is num) {
+      return rawValue.toDouble();
+    }
+    return null;
+  }
+}

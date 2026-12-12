@@ -1,7 +1,7 @@
 import 'package:meta/meta.dart';
 
-/// Immutable bridge state carrying live runtime values of the three player
-/// feature flags without coupling `feature_player` to `feature_settings`.
+/// Immutable bridge state carrying live runtime values of the player feature
+/// flags without coupling `feature_player` to `feature_settings`.
 @immutable
 final class PlayerFeatureFlagsState {
   /// Creates a [PlayerFeatureFlagsState].
@@ -9,6 +9,7 @@ final class PlayerFeatureFlagsState {
     this.isPlayerEnabled = true,
     this.isSkipSegmentsEnabled = true,
     this.isAutoplayNextEnabled = true,
+    this.isCastEnabled = true,
   });
 
   /// Default all-enabled player feature flags state.
@@ -23,6 +24,9 @@ final class PlayerFeatureFlagsState {
   /// Effective runtime state of `player.feature.autoplay_next_episode`.
   final bool isAutoplayNextEnabled;
 
+  /// Effective runtime state of `player.feature.cast`.
+  final bool isCastEnabled;
+
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) {
@@ -31,7 +35,8 @@ final class PlayerFeatureFlagsState {
     return other is PlayerFeatureFlagsState &&
         other.isPlayerEnabled == isPlayerEnabled &&
         other.isSkipSegmentsEnabled == isSkipSegmentsEnabled &&
-        other.isAutoplayNextEnabled == isAutoplayNextEnabled;
+        other.isAutoplayNextEnabled == isAutoplayNextEnabled &&
+        other.isCastEnabled == isCastEnabled;
   }
 
   @override
@@ -39,6 +44,7 @@ final class PlayerFeatureFlagsState {
     isPlayerEnabled,
     isSkipSegmentsEnabled,
     isAutoplayNextEnabled,
+    isCastEnabled,
   );
 
   @override
@@ -46,7 +52,8 @@ final class PlayerFeatureFlagsState {
     return 'PlayerFeatureFlagsState('
         'isPlayerEnabled: $isPlayerEnabled, '
         'isSkipSegmentsEnabled: $isSkipSegmentsEnabled, '
-        'isAutoplayNextEnabled: $isAutoplayNextEnabled'
+        'isAutoplayNextEnabled: $isAutoplayNextEnabled, '
+        'isCastEnabled: $isCastEnabled'
         ')';
   }
 }

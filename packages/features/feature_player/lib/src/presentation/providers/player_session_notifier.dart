@@ -6,6 +6,8 @@ import 'package:openfin_core/openfin_core.dart';
 import 'package:openfin_design_system/openfin_design_system.dart';
 
 import '../../domain/player_active_segment_resolver.dart';
+import '../../domain/player_cast_artwork_url_builder.dart';
+import '../../domain/player_cast_load_request_builder.dart';
 import '../../domain/player_feature_flags_state.dart';
 import '../../domain/player_jellyfin_session_state.dart';
 import '../../domain/player_quality_preset.dart';
@@ -16,6 +18,7 @@ import '../../domain/player_track_continuity_resolver.dart';
 import '../../domain/player_transient_notice_kind.dart';
 import '../state/player_session_view_state.dart';
 import 'jellyfin_playback_service_provider.dart';
+import 'player_cast_service_provider.dart';
 import 'player_device_control_service_provider.dart';
 import 'player_engine_factory_provider.dart';
 import 'player_feature_flags_provider.dart';
@@ -92,6 +95,7 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
 
   late final OpenfinPlayerEngine _engine;
   late final PlayerDeviceControlService _deviceControls;
+  late final PlayerCastService _castService;
   late final JellyfinPlaybackService _playbackService;
   PlayerJellyfinSessionState _cachedSession = const PlayerJellyfinSessionState(
     isConfigured: false,
@@ -99,6 +103,8 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
   late PlayerSessionViewState _latestState;
   StreamSubscription<PlayerEngineState>? _engineSubscription;
   StreamSubscription<bool>? _pipSubscription;
+  StreamSubscription<CastSessionState>? _castSessionSubscription;
+  StreamSubscription<List<CastDeviceDescriptor>>? _castDevicesSubscription;
 
   Timer? _hudAutoHideTimer;
   Timer? _progressSyncTimer;
@@ -119,6 +125,11 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
   bool _isRenegotiatingStream = false;
   bool _isTransitioningEpisode = false;
   bool _isEnteringPip = false;
+  bool _isIntentionalCastDisconnect = false;
+  bool _isCastHandoffInProgress = false;
+  Duration? _pendingCastHandoffPosition;
+  bool _pendingCastHandoffAutoPlay = true;
+  final Map<int, int> _castSubtitleTrackIdsByStreamIndex = <int, int>{};
   int _loadGeneration = 0;
   int _verticalSwipeSessionId = 0;
   bool _hasSwipeDeltaInCurrentGesture = false;
@@ -147,13 +158,32 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
   PlayerSessionViewState build() {
     _engine = ref.read(playerEngineFactoryProvider).createEngine();
     _deviceControls = ref.read(playerDeviceControlServiceProvider);
+    _castService = ref.read(playerCastServiceProvider);
     _playbackService = ref.read(jellyfinPlaybackServiceProvider);
     _cachedSession = ref.read(playerJellyfinSessionProvider);
-    _latestState = PlayerSessionViewState(activeIntent: initialIntent);
+    final PlayerFeatureFlagsState initialFlags = ref.read(
+      playerFeatureFlagsProvider,
+    );
+    _latestState = PlayerSessionViewState(
+      activeIntent: initialIntent,
+      isCastFeatureEnabled: initialFlags.isCastEnabled,
+      castSessionState: _castService.currentSessionState,
+      discoveredCastDevices: _castService.currentDiscoveredDevices,
+    );
     _engineSubscription = _engine.stateStream.listen(_handleEngineState);
 
     _pipSubscription = _deviceControls.isInPipModeStream.listen(
       _handlePipModeChanged,
+    );
+    _castSessionSubscription = _castService.sessionStateStream.listen(
+      _handleCastSessionState,
+    );
+    _castDevicesSubscription = _castService.discoveredDevicesStream.listen(
+      _handleDiscoveredCastDevices,
+    );
+    ref.listen<PlayerFeatureFlagsState>(
+      playerFeatureFlagsProvider,
+      _handleFeatureFlagsChanged,
     );
 
     ref.onDispose(_cleanupResources);
@@ -204,13 +234,40 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
     }
   }
 
-  /// Toggles play/pause on the active playback engine and immediately reports
-  /// the transition to Jellyfin.
+  /// Toggles play/pause on the active playback engine (or connected Cast
+  /// receiver) and immediately reports the transition to Jellyfin.
   Future<void> togglePlayPause() async {
     if (state.isControlsLocked) {
       return;
     }
     _resetHudAutoHideTimer();
+    if (state.isCasting) {
+      if (state.effectiveIsPlaying) {
+        await _castService.pause(const CastPlaybackCommandRequest());
+        if (_isDisposed) {
+          return;
+        }
+        unawaited(
+          _reportProgress(
+            eventName: JellyfinPlaybackProgressEvent.pause,
+            isPaused: true,
+          ),
+        );
+      } else {
+        await _castService.play(const CastPlaybackCommandRequest());
+        if (_isDisposed) {
+          return;
+        }
+        unawaited(
+          _reportProgress(
+            eventName: JellyfinPlaybackProgressEvent.unpause,
+            isPaused: false,
+          ),
+        );
+      }
+      return;
+    }
+
     if (state.isPlaying) {
       await _engine.pause(const PlayerPlaybackCommandRequest());
       if (_isDisposed) {
@@ -275,7 +332,11 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
       _resetHudAutoHideTimer();
     }
 
-    await _engine.seek(SeekPlayerRequest(targetPosition: target));
+    if (state.isCasting) {
+      await _castService.seek(CastSeekRequest(position: target));
+    } else {
+      await _engine.seek(SeekPlayerRequest(targetPosition: target));
+    }
     if (_isDisposed) {
       return;
     }
@@ -318,7 +379,11 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
         : Duration.zero;
     state = state.copyWith(isScrubbing: false, clearScrubPreviewPosition: true);
     _resetHudAutoHideTimer();
-    await _engine.seek(SeekPlayerRequest(targetPosition: targetPosition));
+    if (state.isCasting) {
+      await _castService.seek(CastSeekRequest(position: targetPosition));
+    } else {
+      await _engine.seek(SeekPlayerRequest(targetPosition: targetPosition));
+    }
     if (_isDisposed) {
       return;
     }
@@ -413,10 +478,11 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
     );
     _resetHudAutoHideTimer();
 
-    if (source.resolvedPlayMethod == JellyfinPlaybackMethod.transcode) {
-      // WHY: Transcoded HLS streams mux a single audio track on the server.
-      // Renegotiating PlaybackInfo at the exact current timestamp preserves
-      // playback continuity while switching the server-side audio track.
+    if (state.isCasting ||
+        source.resolvedPlayMethod == JellyfinPlaybackMethod.transcode) {
+      // WHY: Transcoded HLS streams and Cast receivers select audio via
+      // Jellyfin PlaybackInfo renegotiation at the exact current timestamp so
+      // playback continues seamlessly without jumping back to `00:00`.
       await _renegotiateHlsForTrackSwitch(
         audioStreamIndex: streamIndex,
         subtitleStreamIndex: state.activeSubtitleStreamIndex,
@@ -458,6 +524,18 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
       );
       _resetHudAutoHideTimer();
 
+      if (state.isCasting) {
+        await _castService.selectTracks(
+          const CastSelectTracksRequest(disableSubtitles: true),
+        );
+        unawaited(
+          _reportProgress(
+            eventName: JellyfinPlaybackProgressEvent.subtitleTrackChange,
+          ),
+        );
+        return;
+      }
+
       if (source.resolvedPlayMethod == JellyfinPlaybackMethod.transcode) {
         await _renegotiateHlsForTrackSwitch(
           audioStreamIndex: state.activeAudioStreamIndex,
@@ -488,6 +566,27 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
       clearActivePopover: true,
     );
     _resetHudAutoHideTimer();
+
+    if (state.isCasting) {
+      final int? castTrackId = _castSubtitleTrackIdsByStreamIndex[streamIndex];
+      if (castTrackId != null) {
+        await _castService.selectTracks(
+          CastSelectTracksRequest(subtitleTrackId: castTrackId),
+        );
+        unawaited(
+          _reportProgress(
+            eventName: JellyfinPlaybackProgressEvent.subtitleTrackChange,
+          ),
+        );
+      } else {
+        await _renegotiateHlsForTrackSwitch(
+          audioStreamIndex: state.activeAudioStreamIndex,
+          subtitleStreamIndex: streamIndex,
+          eventName: JellyfinPlaybackProgressEvent.subtitleTrackChange,
+        );
+      }
+      return;
+    }
 
     if (source.resolvedPlayMethod == JellyfinPlaybackMethod.transcode &&
         (selectedTrack?.requiresServerRenegotiation ?? false)) {
@@ -629,6 +728,9 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
     if (state.isControlsLocked) {
       return;
     }
+    if (state.isCasting && isBrightness) {
+      return;
+    }
     final int swipeSessionId = ++_verticalSwipeSessionId;
     _hasSwipeDeltaInCurrentGesture = false;
     if (isBrightness) {
@@ -639,6 +741,8 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
           !_hasSwipeDeltaInCurrentGesture) {
         _gestureStartBrightness = (result.data ?? 0.5).clamp(0.0, 1.0);
       }
+    } else if (state.isCasting) {
+      _gestureStartVolume = state.castSessionState.volume.clamp(0.0, 1.0);
     } else {
       final ObjectResult<double> result = await _deviceControls
           .getCurrentVolume();
@@ -650,14 +754,17 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
     }
   }
 
-  /// Updates session brightness or device media volume during a vertical swipe
-  /// without revealing the full HUD.
+  /// Updates session brightness or device/remote media volume during a vertical
+  /// swipe without revealing the full HUD.
   Future<void> updateVerticalSwipeGesture({
     required bool isBrightness,
     required double normalizedDelta,
     required String semanticsLabel,
   }) async {
     if (state.isControlsLocked) {
+      return;
+    }
+    if (state.isCasting && isBrightness) {
       return;
     }
     _hasSwipeDeltaInCurrentGesture = true;
@@ -690,9 +797,13 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
           semanticsLabel: semanticsLabel,
         ),
       );
-      await _deviceControls.setDeviceVolume(
-        SetPlayerVolumeRequest(volume: nextLevel),
-      );
+      if (state.isCasting) {
+        await _castService.setVolume(CastSetVolumeRequest(volume: nextLevel));
+      } else {
+        await _deviceControls.setDeviceVolume(
+          SetPlayerVolumeRequest(volume: nextLevel),
+        );
+      }
     }
   }
 
@@ -716,7 +827,11 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
     }
     final Duration targetPosition = segment.endDuration;
     state = state.copyWith(clearActiveSkipSegment: true);
-    await _engine.seek(SeekPlayerRequest(targetPosition: targetPosition));
+    if (state.isCasting) {
+      await _castService.seek(CastSeekRequest(position: targetPosition));
+    } else {
+      await _engine.seek(SeekPlayerRequest(targetPosition: targetPosition));
+    }
     if (_isDisposed) {
       return;
     }
@@ -803,7 +918,7 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
 
   /// Requests OS Picture-in-Picture mode manually (Android API 26+).
   Future<void> enterPictureInPicture() async {
-    if (!state.isPipSupported) {
+    if (!state.isPipSupported || state.isCasting) {
       return;
     }
     final int width = state.engineState?.videoWidth ?? 16;
@@ -840,6 +955,11 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
     }
     if (lifecycle == AppLifecycleState.paused ||
         lifecycle == AppLifecycleState.hidden) {
+      // WHY: While casting to Chromecast or AirPlay, backgrounding the mobile
+      // app must keep remote playback alive and suppress local auto-PiP.
+      if (state.isCasting) {
+        return;
+      }
       if (state.isInPipMode || _isEnteringPip || !state.isPlaying) {
         return;
       }
@@ -876,11 +996,19 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
     );
   }
 
-  /// Reports final playback stop to Jellyfin and releases wakelock/brightness
-  /// cleanly before popping `PlayerPage`.
+  /// Reports final playback stop to Jellyfin, disconnects any active Cast
+  /// session, and releases wakelock/brightness cleanly before popping
+  /// `PlayerPage`.
   Future<void> closeSession() async {
     _cancelAllTimers();
     await _reportStoppedOnce();
+    if (state.isCastPickerOpen || state.isCastScanning) {
+      await _castService.stopDiscovery(const StopCastDiscoveryRequest());
+    }
+    if (state.isCasting || state.isCastConnecting) {
+      _isIntentionalCastDisconnect = true;
+      await _castService.disconnect(const DisconnectCastSessionRequest());
+    }
     await _engine.stop(const PlayerPlaybackCommandRequest());
     await _setWakelock(false);
     await _configureAutoPip(false);
@@ -891,10 +1019,16 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
 
   Future<void> _initializeSession(MediaPlaybackIntent intent) async {
     final ObjectResult<bool> pipResult = await _deviceControls.isPipSupported();
+    final ObjectResult<bool> castResult = await _castService.isCastSupported(
+      const CheckCastSupportRequest(),
+    );
     if (_isDisposed) {
       return;
     }
-    state = state.copyWith(isPipSupported: pipResult.data ?? false);
+    state = state.copyWith(
+      isPipSupported: pipResult.data ?? false,
+      isCastSupported: castResult.data ?? false,
+    );
     await _loadIntent(intent);
   }
 
@@ -921,6 +1055,7 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
     state = state.copyWith(
       activeIntent: intent,
       isInitializing: true,
+      isAwaitingVideoLoad: true,
       clearPlaybackInfo: true,
       clearActiveSource: true,
       clearActiveAudioStreamIndex: true,
@@ -973,6 +1108,7 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
             maxStreamingBitrate: activeQualityPreset?.bitrateBps,
             maxVideoHeight: activeQualityPreset?.maxHeight,
             forceTranscoding: forceTranscoding || activeQualityPreset != null,
+            profileTarget: _activeProfileTarget,
           ),
         );
 
@@ -1026,6 +1162,7 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
               startTimeTicks: startTimeTicks,
               mediaSourceId: intent.mediaSourceId,
               forceTranscoding: forceTranscoding,
+              profileTarget: _activeProfileTarget,
             ),
           );
       if (_isDisposed || loadGeneration != _loadGeneration) {
@@ -1082,22 +1219,38 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
               ),
         ];
 
-    final ActionResult openResult = await _engine.openMedia(
-      OpenPlayerMediaRequest(
-        streamUrl: primarySource.resolvedStreamUrl,
-        startPosition: startPosition,
-        externalSubtitles: externalSubtitles,
-        initialPlaybackSpeed: state.playbackSpeed,
-        initialVideoFit: state.videoFitMode,
-        initialSubtitleStyle: subtitlePreferences.toRenderStyle(),
-      ),
-    );
+    final ActionResult openResult = state.isCasting
+        ? await _loadSourceOnCastReceiver(
+            intent: intent,
+            source: primarySource,
+            startPosition: startPosition,
+            autoPlay: true,
+            activeSubtitleStreamIndex: resolvedSubtitleIndex,
+          )
+        : await _engine.openMedia(
+            OpenPlayerMediaRequest(
+              streamUrl: primarySource.resolvedStreamUrl,
+              startPosition: startPosition,
+              externalSubtitles: externalSubtitles,
+              initialPlaybackSpeed: state.playbackSpeed,
+              initialVideoFit: state.videoFitMode,
+              initialSubtitleStyle: subtitlePreferences.toRenderStyle(),
+            ),
+          );
 
     if (_isDisposed || loadGeneration != _loadGeneration) {
       return;
     }
 
     if (openResult.isFailure) {
+      if (state.isCasting) {
+        state = state.copyWith(
+          isInitializing: false,
+          isAwaitingVideoLoad: false,
+        );
+        _showTransientNotice(PlayerTransientNoticeKind.castMediaLoadFailed);
+        return;
+      }
       await _attemptAutomaticHlsFallbackOrFail(
         failureMessage: openResult.error?.technicalMessage,
       );
@@ -1106,7 +1259,9 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
 
     state = state.copyWith(isInitializing: false);
     _resetHudAutoHideTimer();
-    await _applyInitialTracksToEngineIfReady();
+    if (!state.isCasting) {
+      await _applyInitialTracksToEngineIfReady();
+    }
 
     if (_isDisposed || loadGeneration != _loadGeneration) {
       return;
@@ -1174,6 +1329,7 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
               maxStreamingBitrate: activeQualityPreset?.bitrateBps,
               maxVideoHeight: activeQualityPreset?.maxHeight,
               forceTranscoding: true,
+              profileTarget: _activeProfileTarget,
             ),
           );
       if (_isDisposed ||
@@ -1210,34 +1366,47 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
       state = state.copyWith(
         playbackInfo: updatedInfo,
         activeSource: updatedSource,
+        isAwaitingVideoLoad: true,
       );
 
-      final SubtitleAppearancePreferences subtitlePreferences = ref.read(
-        playerSubtitlePreferencesProvider,
-      );
-      final List<PlayerExternalSubtitleSource> externalSubtitles =
-          <PlayerExternalSubtitleSource>[
-            for (final JellyfinMediaStreamTrack track
-                in updatedSource.subtitleTracks)
-              if (track.isExternal && track.externalDeliveryUrl != null)
-                PlayerExternalSubtitleSource(
-                  id: '${track.index}',
-                  url: track.externalDeliveryUrl!,
-                  title: track.displayTitle,
-                  languageCode: track.languageCode,
-                  isTextSubtitle: track.isTextSubtitle,
-                ),
-          ];
-      await _engine.openMedia(
-        OpenPlayerMediaRequest(
-          streamUrl: updatedSource.resolvedStreamUrl,
+      if (state.isCasting) {
+        await _loadSourceOnCastReceiver(
+          intent: state.activeIntent,
+          source: updatedSource,
           startPosition: currentPosition,
-          externalSubtitles: externalSubtitles,
-          initialPlaybackSpeed: state.playbackSpeed,
-          initialVideoFit: state.videoFitMode,
-          initialSubtitleStyle: subtitlePreferences.toRenderStyle(),
-        ),
-      );
+          autoPlay: state.effectiveIsPlaying,
+          activeSubtitleStreamIndex: subtitleStreamIndex == -1
+              ? null
+              : subtitleStreamIndex,
+        );
+      } else {
+        final SubtitleAppearancePreferences subtitlePreferences = ref.read(
+          playerSubtitlePreferencesProvider,
+        );
+        final List<PlayerExternalSubtitleSource> externalSubtitles =
+            <PlayerExternalSubtitleSource>[
+              for (final JellyfinMediaStreamTrack track
+                  in updatedSource.subtitleTracks)
+                if (track.isExternal && track.externalDeliveryUrl != null)
+                  PlayerExternalSubtitleSource(
+                    id: '${track.index}',
+                    url: track.externalDeliveryUrl!,
+                    title: track.displayTitle,
+                    languageCode: track.languageCode,
+                    isTextSubtitle: track.isTextSubtitle,
+                  ),
+            ];
+        await _engine.openMedia(
+          OpenPlayerMediaRequest(
+            streamUrl: updatedSource.resolvedStreamUrl,
+            startPosition: currentPosition,
+            externalSubtitles: externalSubtitles,
+            initialPlaybackSpeed: state.playbackSpeed,
+            initialVideoFit: state.videoFitMode,
+            initialSubtitleStyle: subtitlePreferences.toRenderStyle(),
+          ),
+        );
+      }
       if (_isDisposed || loadGeneration != _loadGeneration) {
         return;
       }
@@ -1308,6 +1477,7 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
 
     state = state.copyWith(
       isSwitchingStream: true,
+      isAwaitingVideoLoad: true,
       clearTransientNoticeKind: true,
       clearError: true,
     );
@@ -1352,6 +1522,7 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
             maxStreamingBitrate: targetQualityPreset?.bitrateBps,
             maxVideoHeight: targetQualityPreset?.maxHeight,
             forceTranscoding: targetQualityPreset != null,
+            profileTarget: _activeProfileTarget,
           ),
         );
 
@@ -1436,6 +1607,7 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
               itemId: activeItemId,
               startTimeTicks: targetTicks,
               mediaSourceId: targetMediaSourceId,
+              profileTarget: _activeProfileTarget,
             ),
           );
       if (_isDisposed || switchGeneration != _loadGeneration) {
@@ -1489,11 +1661,19 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
           explicitlyDisabledSubtitles: snapshot.explicitlyDisabledSubtitles,
         );
 
-    final ActionResult openResult = await _openSourceInEngine(
-      source: updatedSource,
-      startPosition: clampedOpenPosition,
-      autoPlay: snapshot.wasPlaying,
-    );
+    final ActionResult openResult = state.isCasting
+        ? await _loadSourceOnCastReceiver(
+            intent: state.activeIntent,
+            source: updatedSource,
+            startPosition: clampedOpenPosition,
+            autoPlay: snapshot.wasPlaying,
+            activeSubtitleStreamIndex: resolvedSubtitleIndex,
+          )
+        : await _openSourceInEngine(
+            source: updatedSource,
+            startPosition: clampedOpenPosition,
+            autoPlay: snapshot.wasPlaying,
+          );
 
     if (_isDisposed) {
       return;
@@ -1547,7 +1727,9 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
       clearError: true,
     );
 
-    await _applyInitialTracksToEngineIfReady();
+    if (!state.isCasting) {
+      await _applyInitialTracksToEngineIfReady();
+    }
     if (_isDisposed || switchGeneration != _loadGeneration) {
       return;
     }
@@ -1569,11 +1751,19 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
     required PlayerTransientNoticeKind noticeKind,
     required int switchGeneration,
   }) async {
-    final ActionResult rollbackOpen = await _openSourceInEngine(
-      source: snapshot.activeSource,
-      startPosition: snapshot.position,
-      autoPlay: snapshot.wasPlaying,
-    );
+    final ActionResult rollbackOpen = state.isCasting
+        ? await _loadSourceOnCastReceiver(
+            intent: state.activeIntent,
+            source: snapshot.activeSource,
+            startPosition: snapshot.position,
+            autoPlay: snapshot.wasPlaying,
+            activeSubtitleStreamIndex: snapshot.activeSubtitleStreamIndex,
+          )
+        : await _openSourceInEngine(
+            source: snapshot.activeSource,
+            startPosition: snapshot.position,
+            autoPlay: snapshot.wasPlaying,
+          );
     if (_isDisposed || switchGeneration != _loadGeneration) {
       return;
     }
@@ -1605,7 +1795,9 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
       isSwitchingStream: false,
       clearError: true,
     );
-    await _applyInitialTracksToEngineIfReady();
+    if (!state.isCasting) {
+      await _applyInitialTracksToEngineIfReady();
+    }
     if (!_isDisposed && switchGeneration == _loadGeneration) {
       _showTransientNotice(noticeKind);
     }
@@ -1776,6 +1968,13 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
       return;
     }
 
+    // While actively casting, local engine emissions must not overwrite remote
+    // playback telemetry, skip segments, or Up Next triggers.
+    if (state.isCasting) {
+      state = state.copyWith(engineState: engineState);
+      return;
+    }
+
     final bool wasPlaying = state.isPlaying;
     final bool isNowPlaying = engineState.isPlaying;
     final PlayerFeatureFlagsState flags = ref.read(playerFeatureFlagsProvider);
@@ -1791,11 +1990,22 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
         ? engineState.duration
         : state.effectiveDuration;
 
+    final bool isLocalStreamReady =
+        engineState.isPlaying ||
+        (engineState.duration > Duration.zero &&
+            !engineState.isBuffering &&
+            engineState.status != PlayerEngineStatus.loading) ||
+        engineState.status == PlayerEngineStatus.error ||
+        engineState.status == PlayerEngineStatus.completed;
+
     state = state.copyWith(
       engineState: engineState,
       isInitializing:
           engineState.status == PlayerEngineStatus.loading &&
           state.isInitializing,
+      isAwaitingVideoLoad: isLocalStreamReady
+          ? false
+          : state.isAwaitingVideoLoad,
       activeSkipSegment: activeSkipSegment,
       clearActiveSkipSegment: activeSkipSegment == null,
     );
@@ -2051,13 +2261,15 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
     _hudAutoHideTimer?.cancel();
     if (state.isControlsLocked ||
         state.isScrubbing ||
-        state.activePopover != null) {
+        state.activePopover != null ||
+        state.isCastPickerOpen) {
       return;
     }
     _hudAutoHideTimer = Timer(hudAutoHideDelay, () {
       if (!_isDisposed &&
           !state.isScrubbing &&
           state.activePopover == null &&
+          !state.isCastPickerOpen &&
           !state.isControlsLocked) {
         state = state.copyWith(isHudVisible: false);
       }
@@ -2112,6 +2324,9 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
     _cancelAllTimers();
     unawaited(_engineSubscription?.cancel());
     unawaited(_pipSubscription?.cancel());
+    unawaited(_castSessionSubscription?.cancel());
+    unawaited(_castDevicesSubscription?.cancel());
+    unawaited(_castService.stopDiscovery(const StopCastDiscoveryRequest()));
     unawaited(_setWakelock(false));
     unawaited(_configureAutoPip(false));
     unawaited(
@@ -2321,6 +2536,549 @@ final class PlayerSessionNotifier extends Notifier<PlayerSessionViewState> {
           isTextSubtitle: subtitleTrack?.isTextSubtitle ?? true,
         ),
       );
+    }
+  }
+
+  /// Opens the Liquid Glass Cast device picker sheet and starts local network
+  /// receiver discovery.
+  Future<void> openCastPicker() async {
+    if (state.isControlsLocked ||
+        state.isInPipMode ||
+        !state.isCastButtonVisible) {
+      return;
+    }
+    _hudAutoHideTimer?.cancel();
+    state = state.copyWith(
+      isHudVisible: true,
+      clearActivePopover: true,
+      isCastPickerOpen: true,
+      isCastScanning: true,
+      clearCastErrorKind: true,
+    );
+    final ActionResult discoveryResult = await _castService.startDiscovery(
+      const StartCastDiscoveryRequest(),
+    );
+    if (_isDisposed) {
+      return;
+    }
+    if (discoveryResult.isFailure) {
+      final bool isPermissionDenied =
+          discoveryResult.error?.code ==
+          OpenfinErrorCodes.playerCastPermissionDenied;
+      state = state.copyWith(
+        isCastScanning: false,
+        castErrorKind: isPermissionDenied
+            ? PlayerTransientNoticeKind.castPermissionDenied
+            : null,
+      );
+      if (isPermissionDenied) {
+        _showTransientNotice(PlayerTransientNoticeKind.castPermissionDenied);
+      }
+    }
+  }
+
+  /// Closes the Cast device picker sheet and stops active device scanning.
+  Future<void> closeCastPicker() async {
+    if (!state.isCastPickerOpen && !state.isCastScanning) {
+      return;
+    }
+    state = state.copyWith(isCastPickerOpen: false, isCastScanning: false);
+    await _castService.stopDiscovery(const StopCastDiscoveryRequest());
+    if (!_isDisposed) {
+      _resetHudAutoHideTimer();
+    }
+  }
+
+  /// Restarts local network discovery for Cast receiver devices.
+  Future<void> rescanCastDevices() async {
+    if (_isDisposed || !state.isCastButtonVisible) {
+      return;
+    }
+    state = state.copyWith(isCastScanning: true, clearCastErrorKind: true);
+    await _castService.stopDiscovery(const StopCastDiscoveryRequest());
+    if (_isDisposed) {
+      return;
+    }
+    final ActionResult result = await _castService.startDiscovery(
+      const StartCastDiscoveryRequest(),
+    );
+    if (_isDisposed) {
+      return;
+    }
+    if (result.isFailure) {
+      final bool isPermissionDenied =
+          result.error?.code == OpenfinErrorCodes.playerCastPermissionDenied;
+      state = state.copyWith(
+        isCastScanning: false,
+        castErrorKind: isPermissionDenied
+            ? PlayerTransientNoticeKind.castPermissionDenied
+            : null,
+      );
+      if (isPermissionDenied) {
+        _showTransientNotice(PlayerTransientNoticeKind.castPermissionDenied);
+      }
+    }
+  }
+
+  /// Presents the native iOS AirPlay route picker (`AVRoutePickerView`).
+  Future<void> openAirPlayRoutePicker() async {
+    if (_isDisposed || !state.isCastButtonVisible) {
+      return;
+    }
+    _pendingCastHandoffPosition = state.effectivePosition;
+    _pendingCastHandoffAutoPlay = state.effectiveIsPlaying;
+    await _castService.openAirPlayRoutePicker(
+      const OpenAirPlayRoutePickerRequest(),
+    );
+  }
+
+  /// Connects to the discovered Cast receiver identified by [deviceId] and
+  /// hands off active playback at the exact current timestamp `T`.
+  Future<void> connectCastDevice(String deviceId) async {
+    final String trimmedId = deviceId.trim();
+    if (_isDisposed || trimmedId.isEmpty || !state.isCastButtonVisible) {
+      return;
+    }
+    _pendingCastHandoffPosition = state.effectivePosition;
+    _pendingCastHandoffAutoPlay = state.effectiveIsPlaying;
+    _isIntentionalCastDisconnect = false;
+
+    final ActionResult connectResult = await _castService.connectDevice(
+      ConnectCastDeviceRequest(deviceId: trimmedId),
+    );
+    if (_isDisposed) {
+      return;
+    }
+    if (connectResult.isFailure) {
+      _pendingCastHandoffPosition = null;
+      _showTransientNotice(PlayerTransientNoticeKind.castConnectionFailed);
+      return;
+    }
+
+    // If the Cast service already transitioned synchronously to `connected`,
+    // initiate handoff immediately; otherwise `_handleCastSessionState` will
+    // trigger handoff as soon as the native session reports `connected`.
+    final CastSessionState latestCast = _castService.currentSessionState;
+    if (latestCast.isConnected && !_isCastHandoffInProgress) {
+      final Duration handoffPosition =
+          _pendingCastHandoffPosition ?? state.effectivePosition;
+      final bool handoffAutoPlay = _pendingCastHandoffAutoPlay;
+      _pendingCastHandoffPosition = null;
+      await _handoffLocalToCast(
+        targetPosition: handoffPosition,
+        autoPlay: handoffAutoPlay,
+        protocol:
+            latestCast.connectedDevice?.protocol ?? CastProtocolType.googleCast,
+      );
+    }
+  }
+
+  /// Disconnects from the active Cast receiver and resumes local playback at
+  /// the exact remote timestamp `T_remote`.
+  Future<void> disconnectCastSession({bool isFeatureDisabled = false}) async {
+    if (_isDisposed) {
+      return;
+    }
+    final Duration remotePosition = state.effectivePosition;
+    final bool wasPlaying = state.effectiveIsPlaying;
+    _isIntentionalCastDisconnect = true;
+    state = state.copyWith(isCastPickerOpen: false, isCastScanning: false);
+    await _castService.stopDiscovery(const StopCastDiscoveryRequest());
+    await _castService.disconnect(const DisconnectCastSessionRequest());
+    if (_isDisposed) {
+      return;
+    }
+    await _handoffCastToLocal(
+      resumePosition: remotePosition,
+      autoPlay: wasPlaying,
+      noticeKind: isFeatureDisabled
+          ? PlayerTransientNoticeKind.castDisabledResumedLocally
+          : null,
+    );
+  }
+
+  /// Updates the remote Cast receiver volume (`0.0`–`1.0`).
+  Future<void> setCastVolume(double volume) async {
+    if (_isDisposed || !state.isCasting) {
+      return;
+    }
+    final double clamped = volume.clamp(0.0, 1.0);
+    await _castService.setVolume(CastSetVolumeRequest(volume: clamped));
+  }
+
+  /// Resolves the Jellyfin `DeviceProfile` target matching the active playback
+  /// path (`libmpv` locally, `googleCast` or `airPlay` while casting).
+  JellyfinPlaybackProfileTarget get _activeProfileTarget {
+    if (!state.isCasting) {
+      return JellyfinPlaybackProfileTarget.libmpv;
+    }
+    final CastProtocolType protocol =
+        state.castSessionState.connectedDevice?.protocol ??
+        CastProtocolType.googleCast;
+    return protocol == CastProtocolType.airPlay
+        ? JellyfinPlaybackProfileTarget.airPlay
+        : JellyfinPlaybackProfileTarget.googleCast;
+  }
+
+  Future<void> _handoffLocalToCast({
+    required Duration targetPosition,
+    required bool autoPlay,
+    required CastProtocolType protocol,
+  }) async {
+    if (_isDisposed || _isCastHandoffInProgress) {
+      return;
+    }
+    _isCastHandoffInProgress = true;
+    final int handoffGeneration = ++_loadGeneration;
+    try {
+      // Pause local engine and suppress Auto-PiP immediately so audio never
+      // doubles while the receiver loads the Cast-profile Jellyfin stream.
+      await _engine.pause(const PlayerPlaybackCommandRequest());
+      await _configureAutoPip(false);
+      await _setWakelock(false);
+      if (_isDisposed || handoffGeneration != _loadGeneration) {
+        return;
+      }
+
+      state = state.copyWith(
+        isCastPickerOpen: false,
+        isCastScanning: false,
+        isAwaitingVideoLoad: true,
+        clearActivePopover: true,
+      );
+      await _castService.stopDiscovery(const StopCastDiscoveryRequest());
+
+      final PlayerJellyfinSessionState session = _cachedSession;
+      if (!session.hasCompleteCredentials) {
+        return;
+      }
+
+      final String activeItemId = _resolveActiveItemId(state.activeIntent);
+      final int startTicks = _toJellyfinTicks(targetPosition);
+      final JellyfinPlaybackProfileTarget targetProfile =
+          protocol == CastProtocolType.airPlay
+          ? JellyfinPlaybackProfileTarget.airPlay
+          : JellyfinPlaybackProfileTarget.googleCast;
+
+      final ObjectResult<JellyfinPlaybackInfo> infoResult =
+          await _playbackService.getPlaybackInfo(
+            GetJellyfinPlaybackInfoRequest(
+              serverUrl: session.serverUrl!,
+              userId: session.userId!,
+              deviceId: session.deviceId!,
+              accessToken: session.accessToken!,
+              itemId: activeItemId,
+              startTimeTicks: startTicks,
+              audioStreamIndex: state.activeAudioStreamIndex,
+              subtitleStreamIndex: state.activeSubtitleStreamIndex ?? -1,
+              mediaSourceId: state.activeSource?.mediaSourceId,
+              maxStreamingBitrate: state.selectedQualityPreset?.bitrateBps,
+              maxVideoHeight: state.selectedQualityPreset?.maxHeight,
+              forceTranscoding: state.selectedQualityPreset != null,
+              profileTarget: targetProfile,
+            ),
+          );
+
+      if (_isDisposed || handoffGeneration != _loadGeneration) {
+        return;
+      }
+
+      if (infoResult.isFailure || infoResult.data?.primarySource == null) {
+        await _recoverFailedCastLoadToLocal(
+          resumePosition: targetPosition,
+          autoPlay: autoPlay,
+        );
+        return;
+      }
+
+      final JellyfinPlaybackInfo castInfo = infoResult.data!;
+      final JellyfinPlaybackSource castSource = _resolveSourceByIdOrPrimary(
+        playbackInfo: castInfo,
+        mediaSourceId: state.activeSource?.mediaSourceId,
+      );
+
+      final ActionResult loadResult = await _loadSourceOnCastReceiver(
+        intent: state.activeIntent,
+        source: castSource,
+        startPosition: targetPosition,
+        autoPlay: autoPlay,
+        activeSubtitleStreamIndex: state.activeSubtitleStreamIndex,
+      );
+
+      if (_isDisposed || handoffGeneration != _loadGeneration) {
+        return;
+      }
+
+      if (loadResult.isFailure) {
+        await _recoverFailedCastLoadToLocal(
+          resumePosition: targetPosition,
+          autoPlay: autoPlay,
+        );
+        return;
+      }
+
+      _hasReportedStart = true;
+      _hasReportedStop = false;
+      state = state.copyWith(playbackInfo: castInfo, activeSource: castSource);
+      _startProgressSyncTimer();
+      unawaited(_reportPlaybackStart());
+    } finally {
+      _isCastHandoffInProgress = false;
+    }
+  }
+
+  Future<void> _recoverFailedCastLoadToLocal({
+    required Duration resumePosition,
+    required bool autoPlay,
+  }) async {
+    _isIntentionalCastDisconnect = true;
+    await _castService.disconnect(const DisconnectCastSessionRequest());
+    if (_isDisposed) {
+      return;
+    }
+    await _handoffCastToLocal(
+      resumePosition: resumePosition,
+      autoPlay: autoPlay,
+      noticeKind: PlayerTransientNoticeKind.castMediaLoadFailed,
+    );
+  }
+
+  Future<void> _handoffCastToLocal({
+    required Duration resumePosition,
+    required bool autoPlay,
+    PlayerTransientNoticeKind? noticeKind,
+  }) async {
+    if (_isDisposed) {
+      return;
+    }
+    _castSubtitleTrackIdsByStreamIndex.clear();
+    final JellyfinPlaybackSource? existingSource = state.activeSource;
+    final PlayerJellyfinSessionState session = _cachedSession;
+
+    state = state.copyWith(
+      castSessionState: CastSessionState.disconnected,
+      isAwaitingVideoLoad: true,
+      clearActivePopover: true,
+    );
+
+    if (session.hasCompleteCredentials) {
+      final int resumeTicks = _toJellyfinTicks(resumePosition);
+      final ObjectResult<JellyfinPlaybackInfo> localInfoResult =
+          await _playbackService.getPlaybackInfo(
+            GetJellyfinPlaybackInfoRequest(
+              serverUrl: session.serverUrl!,
+              userId: session.userId!,
+              deviceId: session.deviceId!,
+              accessToken: session.accessToken!,
+              itemId: _resolveActiveItemId(state.activeIntent),
+              startTimeTicks: resumeTicks,
+              audioStreamIndex: state.activeAudioStreamIndex,
+              subtitleStreamIndex: state.activeSubtitleStreamIndex ?? -1,
+              mediaSourceId: existingSource?.mediaSourceId,
+              maxStreamingBitrate: state.selectedQualityPreset?.bitrateBps,
+              maxVideoHeight: state.selectedQualityPreset?.maxHeight,
+              forceTranscoding: state.selectedQualityPreset != null,
+            ),
+          );
+      if (_isDisposed) {
+        return;
+      }
+      if (localInfoResult.isSuccess &&
+          localInfoResult.data?.primarySource != null) {
+        final JellyfinPlaybackInfo localInfo = localInfoResult.data!;
+        final JellyfinPlaybackSource localSource = _resolveSourceByIdOrPrimary(
+          playbackInfo: localInfo,
+          mediaSourceId: existingSource?.mediaSourceId,
+        );
+        state = state.copyWith(
+          playbackInfo: localInfo,
+          activeSource: localSource,
+        );
+        await _openSourceInEngine(
+          source: localSource,
+          startPosition: resumePosition,
+          autoPlay: autoPlay,
+        );
+      } else if (existingSource != null) {
+        await _openSourceInEngine(
+          source: existingSource,
+          startPosition: resumePosition,
+          autoPlay: autoPlay,
+        );
+      }
+    } else if (existingSource != null) {
+      await _openSourceInEngine(
+        source: existingSource,
+        startPosition: resumePosition,
+        autoPlay: autoPlay,
+      );
+    }
+
+    if (_isDisposed) {
+      return;
+    }
+    _isIntentionalCastDisconnect = false;
+    _resetHudAutoHideTimer();
+    if (noticeKind != null) {
+      _showTransientNotice(noticeKind);
+    }
+  }
+
+  Future<ActionResult> _loadSourceOnCastReceiver({
+    required MediaPlaybackIntent intent,
+    required JellyfinPlaybackSource source,
+    required Duration startPosition,
+    required bool autoPlay,
+    int? activeSubtitleStreamIndex,
+  }) async {
+    final String? artworkUrl = PlayerCastArtworkUrlBuilder.buildArtworkUrl(
+      serverUrl: _cachedSession.serverUrl,
+      intent: intent,
+      accessToken: _cachedSession.accessToken,
+    );
+    final LoadCastMediaRequest loadRequest = PlayerCastLoadRequestBuilder.build(
+      intent: intent,
+      source: source,
+      startPosition: startPosition,
+      autoPlay: autoPlay,
+      artworkUrl: artworkUrl,
+      activeSubtitleStreamIndex: activeSubtitleStreamIndex,
+    );
+    _castSubtitleTrackIdsByStreamIndex
+      ..clear()
+      ..addEntries(
+        loadRequest.subtitleTracks.map(
+          (CastSubtitleTrackDescriptor track) =>
+              MapEntry<int, int>(track.streamIndex, track.trackId),
+        ),
+      );
+    return _castService.loadMedia(loadRequest);
+  }
+
+  void _handleCastSessionState(CastSessionState nextCastState) {
+    if (_isDisposed) {
+      return;
+    }
+    final CastSessionState previousCastState = state.castSessionState;
+    final Duration previousPosition = state.effectivePosition;
+    final bool wasConnected = previousCastState.isConnected;
+    final bool isNowConnected = nextCastState.isConnected;
+
+    final PlayerFeatureFlagsState flags = ref.read(playerFeatureFlagsProvider);
+    final JellyfinMediaSegment? activeSkipSegment = isNowConnected
+        ? PlayerActiveSegmentResolver.resolveActiveSkippableSegment(
+            segments: state.mediaSegments,
+            position: nextCastState.position,
+            isSkipSegmentsEnabled: flags.isSkipSegmentsEnabled,
+          )
+        : state.activeSkipSegment;
+
+    final bool isRemoteReady =
+        isNowConnected &&
+        (nextCastState.isPlaying ||
+            (nextCastState.duration > Duration.zero &&
+                !nextCastState.isBuffering &&
+                nextCastState.playbackStatus != CastPlaybackStatus.idle) ||
+            nextCastState.playbackStatus == CastPlaybackStatus.error ||
+            nextCastState.playbackStatus == CastPlaybackStatus.completed);
+
+    state = state.copyWith(
+      castSessionState: nextCastState,
+      isAwaitingVideoLoad: isRemoteReady ? false : state.isAwaitingVideoLoad,
+      activeSkipSegment: activeSkipSegment,
+      clearActiveSkipSegment: isNowConnected && activeSkipSegment == null,
+    );
+
+    if (!wasConnected && isNowConnected && !_isCastHandoffInProgress) {
+      // WHY: Capture `previousPosition` before `state.castSessionState`
+      // transitions to connected so external AirPlay connections initiated from
+      // iOS Control Center (where `_pendingCastHandoffPosition == null`)
+      // preserve the local engine's exact playback position instead of reading
+      // `nextCastState.position` (`Duration.zero`).
+      final Duration handoffPosition =
+          _pendingCastHandoffPosition ?? previousPosition;
+      final bool handoffAutoPlay = _pendingCastHandoffAutoPlay;
+      _pendingCastHandoffPosition = null;
+      unawaited(
+        _handoffLocalToCast(
+          targetPosition: handoffPosition,
+          autoPlay: handoffAutoPlay,
+          protocol:
+              nextCastState.connectedDevice?.protocol ??
+              CastProtocolType.googleCast,
+        ),
+      );
+      return;
+    }
+
+    if (wasConnected && !isNowConnected) {
+      if (!_isIntentionalCastDisconnect) {
+        final Duration lastRemotePosition = previousCastState.position;
+        final bool wasPlaying = previousCastState.isPlaying;
+        unawaited(
+          _handoffCastToLocal(
+            resumePosition: lastRemotePosition,
+            autoPlay: wasPlaying,
+            noticeKind:
+                PlayerTransientNoticeKind.castDisconnectedResumedLocally,
+          ),
+        );
+      } else {
+        _isIntentionalCastDisconnect = false;
+      }
+      return;
+    }
+
+    if (isNowConnected) {
+      final Duration effectiveDuration = nextCastState.duration > Duration.zero
+          ? nextCastState.duration
+          : state.effectiveDuration;
+      final bool shouldShowUpNext =
+          PlayerActiveSegmentResolver.shouldTriggerUpNext(
+            segments: state.mediaSegments,
+            position: nextCastState.position,
+            duration: effectiveDuration,
+            isCompleted:
+                nextCastState.playbackStatus == CastPlaybackStatus.completed,
+            isAutoplayNextEnabled: flags.isAutoplayNextEnabled,
+            hasNextEpisode: state.nextEpisode != null,
+            isUpNextCancelled: state.isUpNextCancelled,
+          );
+      if (shouldShowUpNext && !state.isUpNextVisible) {
+        _startUpNextCountdown();
+      }
+      if (nextCastState.playbackStatus == CastPlaybackStatus.completed &&
+          !shouldShowUpNext) {
+        unawaited(_reportStoppedOnce());
+      }
+    }
+  }
+
+  void _handleDiscoveredCastDevices(List<CastDeviceDescriptor> devices) {
+    if (_isDisposed) {
+      return;
+    }
+    state = state.copyWith(discoveredCastDevices: devices);
+  }
+
+  void _handleFeatureFlagsChanged(
+    PlayerFeatureFlagsState? previous,
+    PlayerFeatureFlagsState next,
+  ) {
+    if (_isDisposed) {
+      return;
+    }
+    if (previous?.isCastEnabled == next.isCastEnabled &&
+        state.isCastFeatureEnabled == next.isCastEnabled) {
+      return;
+    }
+    state = state.copyWith(isCastFeatureEnabled: next.isCastEnabled);
+    if (!next.isCastEnabled) {
+      if (state.isCasting || state.isCastConnecting) {
+        unawaited(disconnectCastSession(isFeatureDisabled: true));
+      } else if (state.isCastPickerOpen || state.isCastScanning) {
+        unawaited(closeCastPicker());
+      }
     }
   }
 }

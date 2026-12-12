@@ -9,6 +9,7 @@ import 'package:openfin_connector_seerr/openfin_connector_seerr.dart';
 import 'package:openfin_core/openfin_core.dart';
 import 'package:openfin_player/openfin_player.dart';
 
+import '../data/method_channel_player_cast_service.dart';
 import '../data/mobile_player_device_control_service.dart';
 import '../module/mobile_module_catalog.dart';
 import '../module/mobile_module_registry_provider.dart';
@@ -48,6 +49,7 @@ abstract final class OpenfinMobileBootstrap {
     JellyfinRecommendationSeedService? jellyfinRecommendationSeedService,
     OpenfinPlayerEngineFactory? playerEngineFactory,
     PlayerDeviceControlService? playerDeviceControlService,
+    PlayerCastService? playerCastService,
     PlayerVideoSurfaceBuilder? playerVideoSurfaceBuilder,
     bool initializeMediaKit = true,
     SeerrConnectionService? seerrConnectionService,
@@ -88,6 +90,8 @@ abstract final class OpenfinMobileBootstrap {
         playerEngineFactory ?? const MediaKitPlayerEngineFactory();
     final PlayerDeviceControlService resolvedPlayerDeviceControlService =
         playerDeviceControlService ?? MobilePlayerDeviceControlService();
+    final PlayerCastService resolvedPlayerCastService =
+        playerCastService ?? MethodChannelPlayerCastService();
     final PlayerVideoSurfaceBuilder resolvedPlayerVideoSurfaceBuilder =
         playerVideoSurfaceBuilder ??
         (
@@ -251,6 +255,7 @@ abstract final class OpenfinMobileBootstrap {
         playerDeviceControlServiceProvider.overrideWithValue(
           resolvedPlayerDeviceControlService,
         ),
+        playerCastServiceProvider.overrideWithValue(resolvedPlayerCastService),
         playerVideoSurfaceBuilderProvider.overrideWithValue(
           resolvedPlayerVideoSurfaceBuilder,
         ),
@@ -287,6 +292,9 @@ abstract final class OpenfinMobileBootstrap {
                 (effectiveFlags[FeatureFlagIds
                         .playerFeatureAutoplayNextEpisode] ??
                     true),
+            isCastEnabled:
+                isPlayerEnabled &&
+                (effectiveFlags[FeatureFlagIds.playerFeatureCast] ?? true),
           );
         }),
         playerSubtitlePreferencesProvider.overrideWith(

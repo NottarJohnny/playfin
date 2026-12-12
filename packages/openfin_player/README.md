@@ -4,7 +4,7 @@ Flutter playback engine adapter package wrapping `media_kit` (`libmpv`) behind O
 
 ## Responsibility
 - Initializes `media_kit` native libraries once at application startup via `OpenfinPlayerBootstrap.ensureInitialized()`.
-- Implements `OpenfinPlayerEngine` (`MediaKitPlayerEngine`) and `OpenfinPlayerEngineFactory` (`MediaKitPlayerEngineFactory`) using `media_kit.Player` and `media_kit_video.VideoController`.
+- Implements `OpenfinPlayerEngine` (`MediaKitPlayerEngine`) and `OpenfinPlayerEngineFactory` (`MediaKitPlayerEngineFactory`) using `media_kit.Player` and `media_kit_video.VideoController`, preserving `PlayerEngineStatus.loading` during stream startup until initial playback/duration settles so buffering indicators never flicker out.
 - Renders the hardware-accelerated video surface (`MediaKitVideoSurfaceWidget`) with `NoVideoControls`, live `PlayerVideoFitMode` (`BoxFit`) mapping, and `SubtitleAppearancePreferences` (`SubtitleViewConfiguration`) mapping for plain-text subtitles (`SRT`/`VTT`) while preserving native `ASS`/`SSA` and `PGS`/`VOBSUB` rendering.
 
 ## Public API Surface

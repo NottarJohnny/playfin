@@ -14,6 +14,7 @@ final class PlayerSessionViewState {
   PlayerSessionViewState({
     required this.activeIntent,
     this.isInitializing = true,
+    this.isAwaitingVideoLoad = false,
     this.engineState,
     this.playbackInfo,
     this.activeSource,
@@ -43,15 +44,31 @@ final class PlayerSessionViewState {
     this.isUpNextVisible = false,
     this.upNextCountdownSeconds = 10,
     this.isUpNextCancelled = false,
+    this.isCastFeatureEnabled = true,
+    this.isCastSupported = false,
+    this.castSessionState = CastSessionState.disconnected,
+    Iterable<CastDeviceDescriptor> discoveredCastDevices =
+        const <CastDeviceDescriptor>[],
+    this.isCastPickerOpen = false,
+    this.isCastScanning = false,
+    this.castErrorKind,
     this.errorKind,
     this.errorTechnicalMessage,
-  }) : mediaSegments = List<JellyfinMediaSegment>.unmodifiable(mediaSegments);
+  }) : mediaSegments = List<JellyfinMediaSegment>.unmodifiable(mediaSegments),
+       discoveredCastDevices = List<CastDeviceDescriptor>.unmodifiable(
+         discoveredCastDevices,
+       );
 
   /// Active movie or TV episode playback intent.
   final MediaPlaybackIntent activeIntent;
 
   /// Whether initial `PlaybackInfo` negotiation or stream opening is underway.
   final bool isInitializing;
+
+  /// Whether the player has issued a stream open/switch/cast load and is
+  /// waiting for the active stream to become ready (eliminates dead-gap
+  /// spinner flicker while HUD hides or locks).
+  final bool isAwaitingVideoLoad;
 
   /// Latest state snapshot emitted by `OpenfinPlayerEngine`.
   final PlayerEngineState? engineState;
@@ -143,20 +160,56 @@ final class PlayerSessionViewState {
   /// Whether the user explicitly cancelled Up Next for this episode.
   final bool isUpNextCancelled;
 
+  /// Effective runtime state of `player.feature.cast`.
+  final bool isCastFeatureEnabled;
+
+  /// Whether the host platform supports Chromecast or AirPlay casting.
+  final bool isCastSupported;
+
+  /// Latest remote Cast session snapshot from `PlayerCastService`.
+  final CastSessionState castSessionState;
+
+  /// Unmodifiable list of discovered Cast receiver devices.
+  final List<CastDeviceDescriptor> discoveredCastDevices;
+
+  /// Whether the Cast device picker modal sheet is currently open.
+  final bool isCastPickerOpen;
+
+  /// Whether local network Cast device discovery is actively scanning.
+  final bool isCastScanning;
+
+  /// Optional categorized Cast error notice kind.
+  final PlayerTransientNoticeKind? castErrorKind;
+
   /// Categorized fatal error kind, or `null` when healthy.
   final PlayerSessionErrorKind? errorKind;
 
   /// Optional technical diagnostic message for [errorKind].
   final String? errorTechnicalMessage;
 
-  /// Effective playback position (prefers [scrubPreviewPosition] while
-  /// scrubbing).
-  Duration get effectivePosition =>
-      scrubPreviewPosition ?? engineState?.position ?? Duration.zero;
+  /// Whether an active Cast receiver is currently connected.
+  bool get isCasting => castSessionState.isConnected;
 
-  /// Effective media duration (falls back to `activeSource.runTimeTicks` before
-  /// the engine reports duration).
+  /// Whether a Cast receiver connection is currently establishing.
+  bool get isCastConnecting => castSessionState.isConnecting;
+
+  /// Whether the top-right Cast button should be visible in the HUD.
+  bool get isCastButtonVisible => isCastFeatureEnabled && isCastSupported;
+
+  /// Effective playback position (prefers [scrubPreviewPosition] while
+  /// scrubbing, otherwise routes between Cast receiver and local engine).
+  Duration get effectivePosition =>
+      scrubPreviewPosition ??
+      (isCasting
+          ? castSessionState.position
+          : (engineState?.position ?? Duration.zero));
+
+  /// Effective media duration (routes between Cast receiver, local engine, and
+  /// `activeSource.runTimeTicks`).
   Duration get effectiveDuration {
+    if (isCasting && castSessionState.duration > Duration.zero) {
+      return castSessionState.duration;
+    }
     final Duration engineDuration = engineState?.duration ?? Duration.zero;
     if (engineDuration > Duration.zero) {
       return engineDuration;
@@ -170,24 +223,38 @@ final class PlayerSessionViewState {
     return Duration.zero;
   }
 
-  /// Effective buffered playback position reported by the engine.
-  Duration get effectiveBufferedPosition =>
-      engineState?.bufferedPosition ?? Duration.zero;
+  /// Effective buffered playback position reported by the active playback path.
+  Duration get effectiveBufferedPosition => isCasting
+      ? castSessionState.position
+      : (engineState?.bufferedPosition ?? Duration.zero);
 
-  /// Returns `true` when video playback is actively playing.
-  bool get isPlaying => engineState?.isPlaying ?? false;
+  /// Returns `true` when video playback is actively playing locally or on the
+  /// connected Cast receiver.
+  bool get effectiveIsPlaying => isCasting
+      ? castSessionState.isPlaying
+      : (engineState?.isPlaying ?? false);
 
-  /// Returns `true` when the player is initializing, switching streams, or
-  /// buffering.
-  bool get isBuffering =>
+  /// Alias for [effectiveIsPlaying] preserving backward compatibility.
+  bool get isPlaying => effectiveIsPlaying;
+
+  /// Returns `true` when the player is initializing, switching streams,
+  /// awaiting initial video load, or buffering locally/remotely.
+  bool get effectiveIsBuffering =>
       isInitializing ||
       isSwitchingStream ||
-      (engineState?.isBuffering ?? false);
+      isAwaitingVideoLoad ||
+      (isCasting
+          ? castSessionState.isBuffering
+          : (engineState?.isBuffering ?? false));
+
+  /// Alias for [effectiveIsBuffering] preserving backward compatibility.
+  bool get isBuffering => effectiveIsBuffering;
 
   /// Returns a copy of this state with selectively overridden fields.
   PlayerSessionViewState copyWith({
     MediaPlaybackIntent? activeIntent,
     bool? isInitializing,
+    bool? isAwaitingVideoLoad,
     PlayerEngineState? engineState,
     JellyfinPlaybackInfo? playbackInfo,
     bool clearPlaybackInfo = false,
@@ -229,6 +296,14 @@ final class PlayerSessionViewState {
     bool? isUpNextVisible,
     int? upNextCountdownSeconds,
     bool? isUpNextCancelled,
+    bool? isCastFeatureEnabled,
+    bool? isCastSupported,
+    CastSessionState? castSessionState,
+    Iterable<CastDeviceDescriptor>? discoveredCastDevices,
+    bool? isCastPickerOpen,
+    bool? isCastScanning,
+    PlayerTransientNoticeKind? castErrorKind,
+    bool clearCastErrorKind = false,
     PlayerSessionErrorKind? errorKind,
     bool clearError = false,
     String? errorTechnicalMessage,
@@ -236,6 +311,7 @@ final class PlayerSessionViewState {
     return PlayerSessionViewState(
       activeIntent: activeIntent ?? this.activeIntent,
       isInitializing: isInitializing ?? this.isInitializing,
+      isAwaitingVideoLoad: isAwaitingVideoLoad ?? this.isAwaitingVideoLoad,
       engineState: engineState ?? this.engineState,
       playbackInfo: clearPlaybackInfo
           ? null
@@ -290,6 +366,16 @@ final class PlayerSessionViewState {
       upNextCountdownSeconds:
           upNextCountdownSeconds ?? this.upNextCountdownSeconds,
       isUpNextCancelled: isUpNextCancelled ?? this.isUpNextCancelled,
+      isCastFeatureEnabled: isCastFeatureEnabled ?? this.isCastFeatureEnabled,
+      isCastSupported: isCastSupported ?? this.isCastSupported,
+      castSessionState: castSessionState ?? this.castSessionState,
+      discoveredCastDevices:
+          discoveredCastDevices ?? this.discoveredCastDevices,
+      isCastPickerOpen: isCastPickerOpen ?? this.isCastPickerOpen,
+      isCastScanning: isCastScanning ?? this.isCastScanning,
+      castErrorKind: clearCastErrorKind
+          ? null
+          : (castErrorKind ?? this.castErrorKind),
       errorKind: clearError ? null : (errorKind ?? this.errorKind),
       errorTechnicalMessage: clearError
           ? null

@@ -55,6 +55,7 @@ abstract final class FeatureFlagLabelResolver {
         localizations.flagPlayerFeatureSkipSegmentsTitle,
       'flagPlayerFeatureAutoplayNextEpisodeTitle' =>
         localizations.flagPlayerFeatureAutoplayNextEpisodeTitle,
+      'flagPlayerFeatureCastTitle' => localizations.flagPlayerFeatureCastTitle,
       _ => definition.id,
     };
   }
@@ -111,6 +112,8 @@ abstract final class FeatureFlagLabelResolver {
         localizations.flagPlayerFeatureSkipSegmentsDescription,
       'flagPlayerFeatureAutoplayNextEpisodeDescription' =>
         localizations.flagPlayerFeatureAutoplayNextEpisodeDescription,
+      'flagPlayerFeatureCastDescription' =>
+        localizations.flagPlayerFeatureCastDescription,
       _ => definition.descriptionKey,
     };
   }

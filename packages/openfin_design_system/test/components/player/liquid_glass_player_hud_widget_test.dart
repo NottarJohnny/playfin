@@ -25,6 +25,7 @@ void main() {
       bool showEpisodeNavigation = false,
       VoidCallback? onPreviousEpisode,
       VoidCallback? onNextEpisode,
+      PlayerHudCastData? castData,
     }) {
       return PlayerHudContract(
         title: 'S02E05 — The Journey',
@@ -86,6 +87,7 @@ void main() {
         transientNoticeMessage: transientNoticeMessage,
         transientNoticeDismissTooltip: transientNoticeDismissTooltip,
         onDismissTransientNotice: onDismissTransientNotice,
+        castData: castData,
       );
     }
 
@@ -420,5 +422,117 @@ void main() {
       await tester.pump();
       expect(dismissed, isTrue);
     });
+
+    // Context: HUD is auto-hidden (isHudVisible == false) while playback is actively buffering (isBuffering == true).
+    // Expected result: Renders a centered PlayerBufferingIndicatorWidget with zero BackdropFilter layers and keeps HUD bars hidden.
+    testWidgets(
+      'build_hudHiddenWhileBuffering_rendersCenteredBufferingIndicatorWithZeroBlur',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(
+          wrapWithTheme(
+            LiquidGlassPlayerHudWidget(
+              contract: buildContract(isHudVisible: false, isBuffering: true),
+            ),
+          ),
+        );
+
+        expect(find.byType(PlayerBufferingIndicatorWidget), findsOneWidget);
+        expect(find.byType(BackdropFilter), findsNothing);
+        expect(find.text('S02E05 — The Journey'), findsNothing);
+      },
+    );
+
+    // Context: Controls are locked (isControlsLocked == true, unlock hint hidden) while playback is actively buffering.
+    // Expected result: Renders a centered PlayerBufferingIndicatorWidget with zero BackdropFilter layers while keeping controls locked.
+    testWidgets(
+      'build_controlsLockedWhileBuffering_rendersCenteredBufferingIndicatorWithZeroBlur',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(
+          wrapWithTheme(
+            LiquidGlassPlayerHudWidget(
+              contract: buildContract(
+                isControlsLocked: true,
+                isBuffering: true,
+              ),
+            ),
+          ),
+        );
+
+        expect(find.byType(PlayerBufferingIndicatorWidget), findsOneWidget);
+        expect(find.byType(BackdropFilter), findsNothing);
+        expect(find.text('S02E05 — The Journey'), findsNothing);
+      },
+    );
+
+    // Context: HUD is visible with Cast enabled and idle (not yet connected).
+    // Expected result: Renders the Cast icon button at the far top-right (to the right of Lock) and invokes its callback on tap.
+    testWidgets('build_castEnabledIdle_rendersFarTopRightCastButton', (
+      WidgetTester tester,
+    ) async {
+      bool castTapped = false;
+      await tester.pumpWidget(
+        wrapWithTheme(
+          LiquidGlassPlayerHudWidget(
+            contract: buildContract(
+              castData: PlayerHudCastData(
+                isCastEnabled: true,
+                isCasting: false,
+                isConnecting: false,
+                tooltip: 'Cast to device',
+                onPressed: () => castTapped = true,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final Finder castButtonFinder = find.byTooltip('Cast to device');
+      final Finder lockButtonFinder = find.byTooltip('Lock controls');
+      expect(castButtonFinder, findsOneWidget);
+      expect(find.byIcon(Icons.cast_rounded), findsOneWidget);
+      expect(
+        tester.getCenter(castButtonFinder).dx,
+        greaterThan(tester.getCenter(lockButtonFinder).dx),
+      );
+
+      await tester.tap(castButtonFinder);
+      await tester.pump();
+      expect(castTapped, isTrue);
+    });
+
+    // Context: HUD is visible while actively casting to a connected receiver with isPipSupported == true on the contract.
+    // Expected result: Hides the PiP button and renders the active cast_connected icon button highlighted.
+    testWidgets(
+      'build_castingActive_hidesPipAndHighlightsCastConnectedButton',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(
+          wrapWithTheme(
+            LiquidGlassPlayerHudWidget(
+              contract: buildContract(
+                castData: PlayerHudCastData(
+                  isCastEnabled: true,
+                  isCasting: true,
+                  isConnecting: false,
+                  connectedDeviceName: 'Living Room TV',
+                  tooltip: 'Casting to Living Room TV',
+                  onPressed: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+
+        expect(find.byTooltip('Picture-in-Picture'), findsNothing);
+        expect(find.byTooltip('Casting to Living Room TV'), findsOneWidget);
+        expect(find.byIcon(Icons.cast_connected_rounded), findsOneWidget);
+        final PlayerRoundIconButtonWidget castButton = tester.widget(
+          find.ancestor(
+            of: find.byIcon(Icons.cast_connected_rounded),
+            matching: find.byType(PlayerRoundIconButtonWidget),
+          ),
+        );
+        expect(castButton.isActive, isTrue);
+      },
+    );
   });
 }

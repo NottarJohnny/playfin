@@ -1,11 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../tokens/openfin_spacing.dart';
+import 'player_hud_cast_data.dart';
 import 'player_round_icon_button_widget.dart';
 
 /// Top bar of the Liquid Glass video player HUD hosting the Back/Close round
 /// button, formatted media title (`SxxExx — Episode Title` or movie title),
-/// Control Lock button, and optional platform-gated Picture-in-Picture button.
+/// optional Picture-in-Picture button, Control Lock button, and far top-right
+/// Cast button.
 final class PlayerTopBarWidget extends StatelessWidget {
   /// Creates a [PlayerTopBarWidget].
   const PlayerTopBarWidget({
@@ -17,6 +19,7 @@ final class PlayerTopBarWidget extends StatelessWidget {
     required this.onBack,
     required this.onLock,
     this.onEnterPip,
+    this.castData,
     super.key,
   });
 
@@ -44,11 +47,17 @@ final class PlayerTopBarWidget extends StatelessWidget {
   /// Optional callback invoked when the user taps Picture-in-Picture.
   final VoidCallback? onEnterPip;
 
+  /// Optional Cast button state rendered at the far top-right corner.
+  final PlayerHudCastData? castData;
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme colorScheme = theme.colorScheme;
     final TextTheme textTheme = theme.textTheme;
+    final PlayerHudCastData? activeCastData = castData;
+    final bool isCasting = activeCastData?.isCasting ?? false;
+    final bool showCastButton = activeCastData?.isCastEnabled ?? false;
 
     return Row(
       children: <Widget>[
@@ -70,7 +79,7 @@ final class PlayerTopBarWidget extends StatelessWidget {
           ),
         ),
         const SizedBox(width: OpenfinSpacing.small),
-        if (isPipSupported && onEnterPip != null) ...<Widget>[
+        if (!isCasting && isPipSupported && onEnterPip != null) ...<Widget>[
           PlayerRoundIconButtonWidget(
             icon: Icons.picture_in_picture_alt_rounded,
             tooltip: pipTooltip,
@@ -83,6 +92,17 @@ final class PlayerTopBarWidget extends StatelessWidget {
           tooltip: lockTooltip,
           onPressed: onLock,
         ),
+        if (showCastButton && activeCastData != null) ...<Widget>[
+          const SizedBox(width: OpenfinSpacing.extraSmall),
+          PlayerRoundIconButtonWidget(
+            icon: activeCastData.isCasting || activeCastData.isConnecting
+                ? Icons.cast_connected_rounded
+                : Icons.cast_rounded,
+            tooltip: activeCastData.tooltip,
+            isActive: activeCastData.isCasting || activeCastData.isConnecting,
+            onPressed: activeCastData.onPressed,
+          ),
+        ],
       ],
     );
   }

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'player_buffering_indicator_widget.dart';
 import 'player_round_icon_button_widget.dart';
 
 /// Center transport cluster of the Liquid Glass video player HUD.
@@ -61,8 +62,6 @@ final class PlayerCenterControlsWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
-
     return Stack(
       children: <Widget>[
         Align(
@@ -77,15 +76,7 @@ final class PlayerCenterControlsWidget extends StatelessWidget {
         ),
         Align(
           child: isBuffering
-              ? SizedBox(
-                  width: PlayerRoundIconButtonWidget.primaryCenterDiameter,
-                  height: PlayerRoundIconButtonWidget.primaryCenterDiameter,
-                  child: Center(
-                    child: CircularProgressIndicator(
-                      color: colorScheme.primary,
-                    ),
-                  ),
-                )
+              ? const PlayerBufferingIndicatorWidget()
               : PlayerRoundIconButtonWidget(
                   icon: isPlaying
                       ? Icons.pause_rounded

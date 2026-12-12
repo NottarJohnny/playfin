@@ -66,10 +66,21 @@ abstract final class JellyfinPlaybackInfoMapper {
       accessToken: accessToken,
     );
 
-    final String? transcodingUrl = sourceDto.transcodingUrl != null
+    final String? resolvedTranscodingUrl = sourceDto.transcodingUrl != null
         ? resolveSubpathSafeUrl(
             canonicalServerUrl: canonicalServerUrl,
             relativeOrAbsoluteUrl: sourceDto.transcodingUrl!,
+          )
+        : null;
+    // WHY: Remote Cast receivers (Chromecast / AirPlay) fetch HLS manifests
+    // directly without custom HTTP Authorization headers. Ensuring same-origin
+    // HTTPS `api_key` is present on `transcodingUrl` allows receivers to
+    // authenticate seamlessly while never leaking tokens to third-party hosts.
+    final String? transcodingUrl = resolvedTranscodingUrl != null
+        ? _appendApiKeyIfMissing(
+            url: resolvedTranscodingUrl,
+            canonicalServerUrl: canonicalServerUrl,
+            accessToken: accessToken,
           )
         : null;
 

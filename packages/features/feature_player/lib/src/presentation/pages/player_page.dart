@@ -6,12 +6,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:openfin_core/openfin_core.dart';
 import 'package:openfin_design_system/openfin_design_system.dart';
 
+import '../../domain/player_cast_artwork_url_builder.dart';
+import '../../domain/player_jellyfin_session_state.dart';
 import '../../domain/player_quality_preset.dart';
 import '../../domain/player_video_surface_builder.dart';
 import '../../l10n/generated/feature_player_localizations.dart';
 import '../../l10n/player_title_formatter.dart';
 import '../mappers/player_hud_contract_mapper.dart';
 import '../providers/player_active_hud_variant_provider.dart';
+import '../providers/player_jellyfin_session_provider.dart';
 import '../providers/player_session_notifier.dart';
 import '../providers/player_subtitle_preferences_provider.dart';
 import '../providers/player_video_surface_builder_provider.dart';
@@ -150,6 +153,9 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
     final ComponentVariantDescriptor activeHudVariant = ref.watch(
       playerActiveHudVariantProvider,
     );
+    final PlayerJellyfinSessionState jellyfinSession = ref.watch(
+      playerJellyfinSessionProvider,
+    );
     final FeaturePlayerLocalizations l10n = FeaturePlayerLocalizations.of(
       context,
     );
@@ -194,6 +200,7 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
       onSelectMediaSource: (String mediaSourceId) =>
           unawaited(notifier.selectMediaSource(mediaSourceId)),
       onDismissTransientNotice: notifier.dismissTransientNotice,
+      onOpenCastPicker: () => unawaited(notifier.openCastPicker()),
     );
 
     final String formattedTitle = PlayerTitleFormatter.formatTitle(
@@ -215,21 +222,35 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
         body: Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            // Layer 0: Hardware-accelerated video surface injected by the
-            // composition root (`MediaKitVideoSurfaceWidget` on mobile).
-            videoSurfaceBuilder(
-              context,
-              notifier.engine,
-              sessionState.videoFitMode,
-              subtitlePreferences,
-            ),
+            // Layer 0: Hardware-accelerated local video surface, or the ambient
+            // Liquid Glass artwork canvas while casting to a remote receiver.
+            if (sessionState.isCasting)
+              PlayerCastAmbientCanvasWidget(
+                artworkUrl: PlayerCastArtworkUrlBuilder.buildArtworkUrl(
+                  serverUrl: jellyfinSession.serverUrl,
+                  intent: sessionState.activeIntent,
+                  accessToken: jellyfinSession.accessToken,
+                ),
+                castingStatusLabel: l10n.playerCastAmbientStatus(
+                  sessionState.castSessionState.connectedDevice?.name ?? '',
+                ),
+              )
+            else
+              videoSurfaceBuilder(
+                context,
+                notifier.engine,
+                sessionState.videoFitMode,
+                subtitlePreferences,
+              ),
 
             // Layer 1: Touch gesture overlay (single tap, accumulating
             // double-tap seek, left brightness swipe, right volume swipe,
-            // pinch-to-zoom) — disabled when locked or in PiP.
+            // pinch-to-zoom) — disabled when locked or in PiP; disables pinch
+            // and brightness during active Cast playback.
             if (!sessionState.isInPipMode && sessionState.errorKind == null)
               PlayerGestureOverlayWidget(
                 isControlsLocked: sessionState.isControlsLocked,
+                isRemoteCastMode: sessionState.isCasting,
                 onSingleTap: notifier.toggleHudVisibility,
                 onDoubleTapLeft: () => unawaited(
                   notifier.seekRelativeSeconds(
@@ -287,6 +308,60 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
               PlayerLoadingOverlayWidget(
                 title: formattedTitle,
                 onClose: () => unawaited(_handleClose()),
+              ),
+
+            // Layer 3b: Elevated Liquid Glass Cast device picker sheet.
+            if (sessionState.isCastPickerOpen &&
+                !sessionState.isInPipMode &&
+                sessionState.errorKind == null)
+              PlayerCastDevicePickerSheetWidget(
+                title: l10n.playerCastPickerTitle,
+                closeTooltip: l10n.playerCastPickerCloseTooltip,
+                scanningLabel: l10n.playerCastPickerScanning,
+                emptyTitle: l10n.playerCastPickerEmptyTitle,
+                emptyMessage: l10n.playerCastPickerEmptyMessage,
+                rescanButtonLabel: l10n.playerCastPickerRescanButton,
+                connectedBadgeLabel: l10n.playerCastPickerConnectedBadge,
+                connectingBadgeLabel: l10n.playerCastPickerConnectingBadge,
+                volumeLabel: l10n.playerCastPickerVolumeLabel,
+                disconnectButtonLabel: l10n.playerCastPickerDisconnectButton,
+                devices: <PlayerCastDeviceItemData>[
+                  for (final CastDeviceDescriptor device
+                      in sessionState.discoveredCastDevices)
+                    PlayerCastDeviceItemData(
+                      id: device.id,
+                      name: device.name,
+                      protocol: device.protocol == CastProtocolType.airPlay
+                          ? PlayerCastDeviceProtocol.airPlay
+                          : PlayerCastDeviceProtocol.googleCast,
+                      subtitle: device.modelName,
+                      isConnected:
+                          sessionState.isCasting &&
+                          sessionState.castSessionState.connectedDevice?.id ==
+                              device.id,
+                      isConnecting:
+                          sessionState.isCastConnecting &&
+                          sessionState.castSessionState.connectedDevice?.id ==
+                              device.id,
+                    ),
+                ],
+                isScanning: sessionState.isCastScanning,
+                volume: sessionState.castSessionState.volume,
+                connectedDeviceName: sessionState.isCasting
+                    ? sessionState.castSessionState.connectedDevice?.name
+                    : null,
+                showAirPlayAction:
+                    Theme.of(context).platform == TargetPlatform.iOS,
+                airPlayButtonLabel: l10n.playerCastPickerAirPlayButton,
+                onSelectDevice: (String deviceId) =>
+                    unawaited(notifier.connectCastDevice(deviceId)),
+                onRescan: () => unawaited(notifier.rescanCastDevices()),
+                onVolumeChanged: (double volume) =>
+                    unawaited(notifier.setCastVolume(volume)),
+                onDisconnect: () => unawaited(notifier.disconnectCastSession()),
+                onOpenAirPlayPicker: () =>
+                    unawaited(notifier.openAirPlayRoutePicker()),
+                onClose: () => unawaited(notifier.closeCastPicker()),
               ),
 
             // Layer 4: Fatal error recovery overlay (unconfigured, 401/403,

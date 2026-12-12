@@ -7,6 +7,8 @@
 library;
 
 export 'src/domain/player_active_segment_resolver.dart';
+export 'src/domain/player_cast_artwork_url_builder.dart';
+export 'src/domain/player_cast_load_request_builder.dart';
 export 'src/domain/player_feature_flags_state.dart';
 export 'src/domain/player_jellyfin_session_state.dart';
 export 'src/domain/player_quality_preset.dart';
@@ -24,6 +26,7 @@ export 'src/presentation/mappers/player_hud_contract_mapper.dart';
 export 'src/presentation/pages/player_page.dart';
 export 'src/presentation/providers/jellyfin_playback_service_provider.dart';
 export 'src/presentation/providers/player_active_hud_variant_provider.dart';
+export 'src/presentation/providers/player_cast_service_provider.dart';
 export 'src/presentation/providers/player_device_control_service_provider.dart';
 export 'src/presentation/providers/player_engine_factory_provider.dart';
 export 'src/presentation/providers/player_feature_flags_provider.dart';

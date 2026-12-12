@@ -182,6 +182,27 @@ abstract final class OpenfinErrorLocalizationKeys {
   static const String playerDeviceControlFailed =
       'errorPlayerDeviceControlFailed';
 
+  /// Localization key when video casting is not supported on the host platform.
+  static const String playerCastUnsupported = 'errorPlayerCastUnsupported';
+
+  /// Localization key when local network / Cast discovery permission is denied.
+  static const String playerCastPermissionDenied =
+      'errorPlayerCastPermissionDenied';
+
+  /// Localization key when the selected Cast receiver cannot be reached.
+  static const String playerCastDeviceUnreachable =
+      'errorPlayerCastDeviceUnreachable';
+
+  /// Localization key when the Cast receiver fails to load the media stream.
+  static const String playerCastMediaLoadFailed =
+      'errorPlayerCastMediaLoadFailed';
+
+  /// Localization key when an active Cast session is lost unexpectedly.
+  static const String playerCastSessionLost = 'errorPlayerCastSessionLost';
+
+  /// Localization key when a requested Cast receiver volume is out of range.
+  static const String playerCastInvalidVolume = 'errorPlayerCastInvalidVolume';
+
   /// Localization key for blank or invalid component slot identifiers.
   static const String invalidComponentSlotId = 'errorInvalidComponentSlotId';
 

@@ -37,6 +37,8 @@ final class MediaKitPlayerEngine implements OpenfinPlayerEngine {
   int _openGeneration = 0;
   Duration? _pendingInitialSeekPosition;
   bool _isApplyingInitialSeek = false;
+  bool _isAwaitingInitialMediaReady = false;
+  bool _expectedAutoPlay = true;
 
   /// Pattern matching sensitive key/value pairs (`api_key=...`, `Token="..."`,
   /// `access_token=...`, etc.) in URLs or comma-separated Jellyfin headers.
@@ -89,6 +91,13 @@ final class MediaKitPlayerEngine implements OpenfinPlayerEngine {
           ? request.startPosition
           : null;
       _isApplyingInitialSeek = false;
+      // WHY: `libmpv` frequently emits `playing=false` and `buffering=false`
+      // while opening a remote HTTP/HLS stream before the first frame decodes.
+      // Tracking `_isAwaitingInitialMediaReady` prevents premature downgrade
+      // from `loading` to `paused`, avoiding any dead-gap spinner flicker when
+      // the player HUD hides or locks during stream startup.
+      _isAwaitingInitialMediaReady = true;
+      _expectedAutoPlay = request.autoPlay;
 
       // Clear stale duration, track lists, active tracks, and dimensions from
       // any previously opened stream so episode transitions and HLS retries
@@ -175,6 +184,7 @@ final class MediaKitPlayerEngine implements OpenfinPlayerEngine {
       return _disposedFailure(request.actionType);
     }
     try {
+      _isAwaitingInitialMediaReady = false;
       await _player.pause();
       return ActionResult.success(actionType: request.actionType);
     } on Object catch (caughtError, stackTrace) {
@@ -397,6 +407,7 @@ final class MediaKitPlayerEngine implements OpenfinPlayerEngine {
     try {
       _openGeneration++;
       _pendingInitialSeekPosition = null;
+      _isAwaitingInitialMediaReady = false;
       await _player.stop();
       _emitState(
         _currentState.copyWith(
@@ -449,15 +460,23 @@ final class MediaKitPlayerEngine implements OpenfinPlayerEngine {
         if (_currentState.status == PlayerEngineStatus.error) {
           return;
         }
-        final PlayerEngineStatus resolvedStatus = isPlaying
-            ? PlayerEngineStatus.playing
-            : (_currentState.status == PlayerEngineStatus.completed
-                  ? PlayerEngineStatus.completed
-                  : PlayerEngineStatus.paused);
-        _emitState(_currentState.copyWith(status: resolvedStatus));
         if (isPlaying) {
+          _isAwaitingInitialMediaReady = false;
+          _emitState(
+            _currentState.copyWith(status: PlayerEngineStatus.playing),
+          );
           unawaited(_applyPendingInitialSeekIfReady());
+          return;
         }
+        if (_isAwaitingInitialMediaReady &&
+            (_expectedAutoPlay || _currentState.duration <= Duration.zero)) {
+          return;
+        }
+        final PlayerEngineStatus resolvedStatus =
+            _currentState.status == PlayerEngineStatus.completed
+            ? PlayerEngineStatus.completed
+            : PlayerEngineStatus.paused;
+        _emitState(_currentState.copyWith(status: resolvedStatus));
       }),
       _player.stream.buffering.listen((bool isBuffering) {
         if (_currentState.status == PlayerEngineStatus.error ||
@@ -468,15 +487,24 @@ final class MediaKitPlayerEngine implements OpenfinPlayerEngine {
           _emitState(
             _currentState.copyWith(status: PlayerEngineStatus.buffering),
           );
-        } else {
-          final PlayerEngineStatus resolvedStatus = _player.state.playing
-              ? PlayerEngineStatus.playing
-              : PlayerEngineStatus.paused;
-          _emitState(_currentState.copyWith(status: resolvedStatus));
+          return;
         }
+        if (_player.state.playing) {
+          _isAwaitingInitialMediaReady = false;
+          _emitState(
+            _currentState.copyWith(status: PlayerEngineStatus.playing),
+          );
+          return;
+        }
+        if (_isAwaitingInitialMediaReady &&
+            (_expectedAutoPlay || _currentState.duration <= Duration.zero)) {
+          return;
+        }
+        _emitState(_currentState.copyWith(status: PlayerEngineStatus.paused));
       }),
       _player.stream.completed.listen((bool isCompleted) {
         if (isCompleted) {
+          _isAwaitingInitialMediaReady = false;
           _emitState(
             _currentState.copyWith(status: PlayerEngineStatus.completed),
           );
@@ -498,7 +526,21 @@ final class MediaKitPlayerEngine implements OpenfinPlayerEngine {
         _emitState(_currentState.copyWith(position: position));
       }),
       _player.stream.duration.listen((Duration duration) {
-        _emitState(_currentState.copyWith(duration: duration));
+        if (duration > Duration.zero &&
+            !_expectedAutoPlay &&
+            _isAwaitingInitialMediaReady) {
+          _isAwaitingInitialMediaReady = false;
+          _emitState(
+            _currentState.copyWith(
+              duration: duration,
+              status: _currentState.status == PlayerEngineStatus.loading
+                  ? PlayerEngineStatus.paused
+                  : _currentState.status,
+            ),
+          );
+        } else {
+          _emitState(_currentState.copyWith(duration: duration));
+        }
         if (duration > Duration.zero) {
           unawaited(_applyPendingInitialSeekIfReady());
         }
@@ -552,6 +594,7 @@ final class MediaKitPlayerEngine implements OpenfinPlayerEngine {
         if (sanitized.isEmpty) {
           return;
         }
+        _isAwaitingInitialMediaReady = false;
         _emitState(
           _currentState.copyWith(
             status: PlayerEngineStatus.error,

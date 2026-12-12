@@ -217,4 +217,71 @@ class FeaturePlayerLocalizationsFr extends FeaturePlayerLocalizations {
 
   @override
   String get playerActionOpenSettings => 'Ouvrir les Paramètres';
+
+  @override
+  String get playerTooltipCast => 'Diffuser sur un appareil';
+
+  @override
+  String playerTooltipCastConnected(String deviceName) {
+    return 'Diffusion sur $deviceName';
+  }
+
+  @override
+  String get playerCastPickerTitle => 'Diffuser sur un appareil';
+
+  @override
+  String get playerCastPickerCloseTooltip => 'Fermer le sélecteur Cast';
+
+  @override
+  String get playerCastPickerScanning => 'Recherche d\'appareils…';
+
+  @override
+  String get playerCastPickerEmptyTitle => 'Aucun appareil Cast détecté';
+
+  @override
+  String get playerCastPickerEmptyMessage =>
+      'Vérifiez que votre téléviseur ou Chromecast est connecté au même réseau Wi-Fi et que l\'autorisation Réseau local est activée pour Openfin dans les réglages système.';
+
+  @override
+  String get playerCastPickerRescanButton => 'Rechercher à nouveau';
+
+  @override
+  String get playerCastPickerConnectedBadge => 'Connecté';
+
+  @override
+  String get playerCastPickerConnectingBadge => 'Connexion…';
+
+  @override
+  String get playerCastPickerVolumeLabel => 'Volume';
+
+  @override
+  String get playerCastPickerDisconnectButton => 'Arrêter la diffusion';
+
+  @override
+  String get playerCastPickerAirPlayButton => 'Appareils AirPlay et Bluetooth';
+
+  @override
+  String playerCastAmbientStatus(String deviceName) {
+    return 'Diffusion sur $deviceName';
+  }
+
+  @override
+  String get playerNoticeCastConnectionFailed =>
+      'Impossible de se connecter à l\'appareil Cast. Lecture maintenue en local.';
+
+  @override
+  String get playerNoticeCastMediaLoadFailed =>
+      'Impossible de charger le flux sur l\'appareil Cast. Lecture reprise en local.';
+
+  @override
+  String get playerNoticeCastDisconnectedResumedLocally =>
+      'Session Cast terminée. Lecture reprise en local.';
+
+  @override
+  String get playerNoticeCastPermissionDenied =>
+      'L\'autorisation d\'accès au réseau local est requise pour détecter les appareils Cast.';
+
+  @override
+  String get playerNoticeCastDisabledResumedLocally =>
+      'La diffusion vidéo a été désactivée. Lecture reprise en local.';
 }

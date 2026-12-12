@@ -79,5 +79,38 @@
   "playerErrorPlaybackFailedMessage": "Openfin could not play this video stream. Try again or close the player.",
   "playerActionRetry": "Retry",
   "playerActionClose": "Close",
-  "playerActionOpenSettings": "Open Settings"
+  "playerActionOpenSettings": "Open Settings",
+  "playerTooltipCast": "Cast to device",
+  "playerTooltipCastConnected": "Casting to {deviceName}",
+  "@playerTooltipCastConnected": {
+    "placeholders": {
+      "deviceName": {
+        "type": "String"
+      }
+    }
+  },
+  "playerCastPickerTitle": "Cast to device",
+  "playerCastPickerCloseTooltip": "Close Cast picker",
+  "playerCastPickerScanning": "Searching for devices…",
+  "playerCastPickerEmptyTitle": "No Cast devices found",
+  "playerCastPickerEmptyMessage": "Make sure your TV or Chromecast is on the same Wi-Fi network and that Openfin has Local Network permission enabled in system settings.",
+  "playerCastPickerRescanButton": "Rescan",
+  "playerCastPickerConnectedBadge": "Connected",
+  "playerCastPickerConnectingBadge": "Connecting…",
+  "playerCastPickerVolumeLabel": "Volume",
+  "playerCastPickerDisconnectButton": "Stop Casting",
+  "playerCastPickerAirPlayButton": "AirPlay & Bluetooth Devices",
+  "playerCastAmbientStatus": "Casting to {deviceName}",
+  "@playerCastAmbientStatus": {
+    "placeholders": {
+      "deviceName": {
+        "type": "String"
+      }
+    }
+  },
+  "playerNoticeCastConnectionFailed": "Couldn't connect to the Cast device. Continuing playback locally.",
+  "playerNoticeCastMediaLoadFailed": "Couldn't load the stream on the Cast device. Resumed locally.",
+  "playerNoticeCastDisconnectedResumedLocally": "Cast session ended. Resumed playback locally.",
+  "playerNoticeCastPermissionDenied": "Local network permission is required to discover Cast devices.",
+  "playerNoticeCastDisabledResumedLocally": "Video casting was disabled. Resumed playback locally."
 }

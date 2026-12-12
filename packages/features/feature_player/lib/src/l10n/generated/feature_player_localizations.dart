@@ -493,6 +493,120 @@ abstract class FeaturePlayerLocalizations {
   /// In en, this message translates to:
   /// **'Open Settings'**
   String get playerActionOpenSettings;
+
+  /// No description provided for @playerTooltipCast.
+  ///
+  /// In en, this message translates to:
+  /// **'Cast to device'**
+  String get playerTooltipCast;
+
+  /// No description provided for @playerTooltipCastConnected.
+  ///
+  /// In en, this message translates to:
+  /// **'Casting to {deviceName}'**
+  String playerTooltipCastConnected(String deviceName);
+
+  /// No description provided for @playerCastPickerTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Cast to device'**
+  String get playerCastPickerTitle;
+
+  /// No description provided for @playerCastPickerCloseTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Close Cast picker'**
+  String get playerCastPickerCloseTooltip;
+
+  /// No description provided for @playerCastPickerScanning.
+  ///
+  /// In en, this message translates to:
+  /// **'Searching for devices…'**
+  String get playerCastPickerScanning;
+
+  /// No description provided for @playerCastPickerEmptyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No Cast devices found'**
+  String get playerCastPickerEmptyTitle;
+
+  /// No description provided for @playerCastPickerEmptyMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Make sure your TV or Chromecast is on the same Wi-Fi network and that Openfin has Local Network permission enabled in system settings.'**
+  String get playerCastPickerEmptyMessage;
+
+  /// No description provided for @playerCastPickerRescanButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Rescan'**
+  String get playerCastPickerRescanButton;
+
+  /// No description provided for @playerCastPickerConnectedBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected'**
+  String get playerCastPickerConnectedBadge;
+
+  /// No description provided for @playerCastPickerConnectingBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting…'**
+  String get playerCastPickerConnectingBadge;
+
+  /// No description provided for @playerCastPickerVolumeLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Volume'**
+  String get playerCastPickerVolumeLabel;
+
+  /// No description provided for @playerCastPickerDisconnectButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop Casting'**
+  String get playerCastPickerDisconnectButton;
+
+  /// No description provided for @playerCastPickerAirPlayButton.
+  ///
+  /// In en, this message translates to:
+  /// **'AirPlay & Bluetooth Devices'**
+  String get playerCastPickerAirPlayButton;
+
+  /// No description provided for @playerCastAmbientStatus.
+  ///
+  /// In en, this message translates to:
+  /// **'Casting to {deviceName}'**
+  String playerCastAmbientStatus(String deviceName);
+
+  /// No description provided for @playerNoticeCastConnectionFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t connect to the Cast device. Continuing playback locally.'**
+  String get playerNoticeCastConnectionFailed;
+
+  /// No description provided for @playerNoticeCastMediaLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load the stream on the Cast device. Resumed locally.'**
+  String get playerNoticeCastMediaLoadFailed;
+
+  /// No description provided for @playerNoticeCastDisconnectedResumedLocally.
+  ///
+  /// In en, this message translates to:
+  /// **'Cast session ended. Resumed playback locally.'**
+  String get playerNoticeCastDisconnectedResumedLocally;
+
+  /// No description provided for @playerNoticeCastPermissionDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Local network permission is required to discover Cast devices.'**
+  String get playerNoticeCastPermissionDenied;
+
+  /// No description provided for @playerNoticeCastDisabledResumedLocally.
+  ///
+  /// In en, this message translates to:
+  /// **'Video casting was disabled. Resumed playback locally.'**
+  String get playerNoticeCastDisabledResumedLocally;
 }
 
 class _FeaturePlayerLocalizationsDelegate

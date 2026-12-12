@@ -17,6 +17,7 @@ void main() {
       void Function()? onNext,
       void Function(PlayerQualityPreset?)? onSelectQualityPreset,
       void Function(String)? onSelectMediaSource,
+      void Function()? onOpenCastPicker,
     }) {
       return PlayerHudContractMapper.map(
         state: state,
@@ -42,6 +43,7 @@ void main() {
         onCancelUpNext: () {},
         onSelectQualityPreset: onSelectQualityPreset,
         onSelectMediaSource: onSelectMediaSource,
+        onOpenCastPicker: onOpenCastPicker,
       );
     }
 
@@ -321,5 +323,66 @@ void main() {
         expect(pickedSourceId, 'src-4k');
       },
     );
+
+    // Context: Player session is actively casting to "Living Room TV" with PiP supported and the More popover open.
+    // Expected result: Suppresses PiP (isPipSupported == false), omits local Aspect Ratio options from the More popover, and populates castData with the localized connected tooltip.
+    test('map_whileCasting_hidesPipAndAspectRatioAndSetsActiveCastTooltip', () {
+      const CastDeviceDescriptor receiver = CastDeviceDescriptor(
+        id: 'cast-1',
+        name: 'Living Room TV',
+        protocol: CastProtocolType.googleCast,
+      );
+      final PlayerSessionViewState state = PlayerSessionViewState(
+        activeIntent: const MediaPlaybackIntent(
+          itemId: 'movie-1',
+          title: 'Dune',
+          isSeries: false,
+        ),
+        isPipSupported: true,
+        isCastSupported: true,
+        activePopover: PlayerHudPopoverType.more,
+        castSessionState: const CastSessionState(
+          connectionState: CastConnectionState.connected,
+          playbackStatus: CastPlaybackStatus.playing,
+          connectedDevice: receiver,
+        ),
+      );
+
+      final PlayerHudContract contractEn = mapState(
+        state,
+        l10n: en,
+        onOpenCastPicker: () {},
+      );
+      final PlayerHudContract contractFr = mapState(
+        state,
+        l10n: fr,
+        onOpenCastPicker: () {},
+      );
+
+      expect(contractEn.isPipSupported, isFalse);
+      expect(contractEn.castData, isNotNull);
+      expect(contractEn.castData?.isCasting, isTrue);
+      expect(contractEn.castData?.connectedDeviceName, 'Living Room TV');
+      expect(
+        contractEn.castData?.tooltip,
+        en.playerTooltipCastConnected('Living Room TV'),
+      );
+      expect(
+        contractFr.castData?.tooltip,
+        fr.playerTooltipCastConnected('Living Room TV'),
+      );
+      expect(
+        contractEn.activePopoverOptions.any(
+          (PlayerHudPopoverOptionData option) => option.id.startsWith('fit_'),
+        ),
+        isFalse,
+      );
+      expect(
+        contractEn.activePopoverOptions.any(
+          (PlayerHudPopoverOptionData option) => option.id.startsWith('speed_'),
+        ),
+        isTrue,
+      );
+    });
   });
 }

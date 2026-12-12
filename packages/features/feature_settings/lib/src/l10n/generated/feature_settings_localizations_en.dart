@@ -1255,4 +1255,12 @@ class FeatureSettingsLocalizationsEn extends FeatureSettingsLocalizations {
   @override
   String get flagSectionCatalogueUpcomingSeriesDescription =>
       'Displays the Upcoming Series carousel in the Catalogue For You hub.';
+
+  @override
+  String get flagPlayerFeatureCastTitle =>
+      'Video Casting (Chromecast & AirPlay)';
+
+  @override
+  String get flagPlayerFeatureCastDescription =>
+      'Enables the top-right Cast button in the video player to stream Jellyfin movies and episodes to Chromecast and AirPlay receivers.';
 }

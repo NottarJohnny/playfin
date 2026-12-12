@@ -217,4 +217,71 @@ class FeaturePlayerLocalizationsEn extends FeaturePlayerLocalizations {
 
   @override
   String get playerActionOpenSettings => 'Open Settings';
+
+  @override
+  String get playerTooltipCast => 'Cast to device';
+
+  @override
+  String playerTooltipCastConnected(String deviceName) {
+    return 'Casting to $deviceName';
+  }
+
+  @override
+  String get playerCastPickerTitle => 'Cast to device';
+
+  @override
+  String get playerCastPickerCloseTooltip => 'Close Cast picker';
+
+  @override
+  String get playerCastPickerScanning => 'Searching for devices…';
+
+  @override
+  String get playerCastPickerEmptyTitle => 'No Cast devices found';
+
+  @override
+  String get playerCastPickerEmptyMessage =>
+      'Make sure your TV or Chromecast is on the same Wi-Fi network and that Openfin has Local Network permission enabled in system settings.';
+
+  @override
+  String get playerCastPickerRescanButton => 'Rescan';
+
+  @override
+  String get playerCastPickerConnectedBadge => 'Connected';
+
+  @override
+  String get playerCastPickerConnectingBadge => 'Connecting…';
+
+  @override
+  String get playerCastPickerVolumeLabel => 'Volume';
+
+  @override
+  String get playerCastPickerDisconnectButton => 'Stop Casting';
+
+  @override
+  String get playerCastPickerAirPlayButton => 'AirPlay & Bluetooth Devices';
+
+  @override
+  String playerCastAmbientStatus(String deviceName) {
+    return 'Casting to $deviceName';
+  }
+
+  @override
+  String get playerNoticeCastConnectionFailed =>
+      'Couldn\'t connect to the Cast device. Continuing playback locally.';
+
+  @override
+  String get playerNoticeCastMediaLoadFailed =>
+      'Couldn\'t load the stream on the Cast device. Resumed locally.';
+
+  @override
+  String get playerNoticeCastDisconnectedResumedLocally =>
+      'Cast session ended. Resumed playback locally.';
+
+  @override
+  String get playerNoticeCastPermissionDenied =>
+      'Local network permission is required to discover Cast devices.';
+
+  @override
+  String get playerNoticeCastDisabledResumedLocally =>
+      'Video casting was disabled. Resumed playback locally.';
 }

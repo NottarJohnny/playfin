@@ -361,5 +361,7 @@
   "flagSectionCatalogueUpcomingMoviesTitle": "Catalogue Pour vous — Films à venir",
   "flagSectionCatalogueUpcomingMoviesDescription": "Affiche le carrousel des films à venir dans l'espace Pour vous du Catalogue.",
   "flagSectionCatalogueUpcomingSeriesTitle": "Catalogue Pour vous — Séries à venir",
-  "flagSectionCatalogueUpcomingSeriesDescription": "Affiche le carrousel des séries à venir dans l'espace Pour vous du Catalogue."
+  "flagSectionCatalogueUpcomingSeriesDescription": "Affiche le carrousel des séries à venir dans l'espace Pour vous du Catalogue.",
+  "flagPlayerFeatureCastTitle": "Diffusion vidéo (Chromecast et AirPlay)",
+  "flagPlayerFeatureCastDescription": "Active le bouton Cast en haut à droite du lecteur vidéo pour diffuser vos films et épisodes Jellyfin vers les récepteurs Chromecast et AirPlay."
 }

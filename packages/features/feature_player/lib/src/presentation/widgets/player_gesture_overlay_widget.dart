@@ -26,6 +26,7 @@ final class PlayerGestureOverlayWidget extends StatefulWidget {
     required this.onVerticalSwipeUpdate,
     required this.onVerticalSwipeEnd,
     required this.onPinchFitModeChanged,
+    this.isRemoteCastMode = false,
     super.key,
   });
 
@@ -41,6 +42,11 @@ final class PlayerGestureOverlayWidget extends StatefulWidget {
 
   /// When `true`, all gestures are ignored cleanly.
   final bool isControlsLocked;
+
+  /// When `true` (active Cast mode), disables pinch-to-zoom and left-side
+  /// screen brightness drag while preserving right-side remote volume drag and
+  /// double-tap `±10s` seek.
+  final bool isRemoteCastMode;
 
   /// Invoked on a single tap on the video viewport.
   final VoidCallback onSingleTap;
@@ -113,6 +119,13 @@ final class _PlayerGestureOverlayWidgetState
             } else {
               _isPinching = false;
               final bool isBrightness = details.localFocalPoint.dx < halfWidth;
+              // WHY: During remote Cast playback, left-side local screen
+              // brightness drag is disabled while right-side remote receiver
+              // volume drag remains active.
+              if (widget.isRemoteCastMode && isBrightness) {
+                _activeVerticalSwipeIsBrightness = null;
+                return;
+              }
               _activeVerticalSwipeIsBrightness = isBrightness;
               widget.onVerticalSwipeStart(isBrightness);
             }
@@ -124,7 +137,7 @@ final class _PlayerGestureOverlayWidgetState
                 _activeVerticalSwipeIsBrightness = null;
                 widget.onVerticalSwipeEnd();
               }
-              if (_hasCommittedPinchInGesture) {
+              if (widget.isRemoteCastMode || _hasCommittedPinchInGesture) {
                 return;
               }
               if (details.scale >=

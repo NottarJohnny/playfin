@@ -51,6 +51,7 @@ abstract final class PlayerHudContractMapper {
     ValueChanged<String>? onSelectMediaSource,
     VoidCallback? onDismissTransientNotice,
     VoidCallback? onEnterPip,
+    VoidCallback? onOpenCastPicker,
   }) {
     final Duration position = state.effectivePosition;
     final Duration duration = state.effectiveDuration;
@@ -127,14 +128,30 @@ abstract final class PlayerHudContractMapper {
         ? _resolveTransientNoticeMessage(noticeKind, l10n)
         : null;
 
+    final String? connectedDeviceName =
+        state.castSessionState.connectedDevice?.name;
+    final PlayerHudCastData? castData =
+        (state.isCastButtonVisible && onOpenCastPicker != null)
+        ? PlayerHudCastData(
+            isCastEnabled: true,
+            isCasting: state.isCasting,
+            isConnecting: state.isCastConnecting,
+            connectedDeviceName: connectedDeviceName,
+            tooltip: state.isCasting && connectedDeviceName != null
+                ? l10n.playerTooltipCastConnected(connectedDeviceName)
+                : l10n.playerTooltipCast,
+            onPressed: onOpenCastPicker,
+          )
+        : null;
+
     return PlayerHudContract(
       title: formattedTitle,
       isHudVisible: state.isHudVisible && !state.isInPipMode,
-      isPlaying: state.isPlaying,
-      isBuffering: state.isBuffering,
+      isPlaying: state.effectiveIsPlaying,
+      isBuffering: state.effectiveIsBuffering,
       isControlsLocked: state.isControlsLocked,
       isUnlockHintVisible: state.isUnlockHintVisible,
-      isPipSupported: state.isPipSupported,
+      isPipSupported: state.isPipSupported && !state.isCasting,
       progressFraction: progressFraction,
       bufferedFraction: bufferedFraction,
       elapsedLabel: PlayerTimeFormatter.formatDuration(position),
@@ -190,6 +207,7 @@ abstract final class PlayerHudContractMapper {
       onDismissTransientNotice: transientNoticeMessage != null
           ? onDismissTransientNotice
           : null,
+      castData: castData,
     );
   }
 
@@ -335,25 +353,29 @@ abstract final class PlayerHudContractMapper {
 
       case PlayerHudPopoverType.more:
         return <PlayerHudPopoverOptionData>[
-          PlayerHudPopoverOptionData(
-            id: 'fit_contain',
-            sectionHeader: l10n.playerAspectRatioSectionTitle,
-            label: l10n.playerFitContain,
-            isSelected: state.videoFitMode == PlayerVideoFitMode.contain,
-            onSelected: () => onSelectVideoFitMode(PlayerVideoFitMode.contain),
-          ),
-          PlayerHudPopoverOptionData(
-            id: 'fit_cover',
-            label: l10n.playerFitCover,
-            isSelected: state.videoFitMode == PlayerVideoFitMode.cover,
-            onSelected: () => onSelectVideoFitMode(PlayerVideoFitMode.cover),
-          ),
-          PlayerHudPopoverOptionData(
-            id: 'fit_stretch',
-            label: l10n.playerFitStretch,
-            isSelected: state.videoFitMode == PlayerVideoFitMode.stretch,
-            onSelected: () => onSelectVideoFitMode(PlayerVideoFitMode.stretch),
-          ),
+          if (!state.isCasting) ...<PlayerHudPopoverOptionData>[
+            PlayerHudPopoverOptionData(
+              id: 'fit_contain',
+              sectionHeader: l10n.playerAspectRatioSectionTitle,
+              label: l10n.playerFitContain,
+              isSelected: state.videoFitMode == PlayerVideoFitMode.contain,
+              onSelected: () =>
+                  onSelectVideoFitMode(PlayerVideoFitMode.contain),
+            ),
+            PlayerHudPopoverOptionData(
+              id: 'fit_cover',
+              label: l10n.playerFitCover,
+              isSelected: state.videoFitMode == PlayerVideoFitMode.cover,
+              onSelected: () => onSelectVideoFitMode(PlayerVideoFitMode.cover),
+            ),
+            PlayerHudPopoverOptionData(
+              id: 'fit_stretch',
+              label: l10n.playerFitStretch,
+              isSelected: state.videoFitMode == PlayerVideoFitMode.stretch,
+              onSelected: () =>
+                  onSelectVideoFitMode(PlayerVideoFitMode.stretch),
+            ),
+          ],
           for (int index = 0; index < supportedPlaybackSpeeds.length; index++)
             PlayerHudPopoverOptionData(
               id: 'speed_${supportedPlaybackSpeeds[index]}',
@@ -449,6 +471,16 @@ abstract final class PlayerHudContractMapper {
         l10n.playerNoticeTranscodingNotPermitted,
       PlayerTransientNoticeKind.qualityResetToAutoForVersion =>
         l10n.playerNoticeQualityResetToAuto,
+      PlayerTransientNoticeKind.castConnectionFailed =>
+        l10n.playerNoticeCastConnectionFailed,
+      PlayerTransientNoticeKind.castMediaLoadFailed =>
+        l10n.playerNoticeCastMediaLoadFailed,
+      PlayerTransientNoticeKind.castDisconnectedResumedLocally =>
+        l10n.playerNoticeCastDisconnectedResumedLocally,
+      PlayerTransientNoticeKind.castPermissionDenied =>
+        l10n.playerNoticeCastPermissionDenied,
+      PlayerTransientNoticeKind.castDisabledResumedLocally =>
+        l10n.playerNoticeCastDisabledResumedLocally,
     };
   }
 

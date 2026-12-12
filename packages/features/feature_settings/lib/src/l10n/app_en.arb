@@ -1485,5 +1485,13 @@
   "flagSectionCatalogueUpcomingSeriesDescription": "Displays the Upcoming Series carousel in the Catalogue For You hub.",
   "@flagSectionCatalogueUpcomingSeriesDescription": {
     "description": "Description for the section.catalogue.upcoming_series feature flag."
+  },
+  "flagPlayerFeatureCastTitle": "Video Casting (Chromecast & AirPlay)",
+  "@flagPlayerFeatureCastTitle": {
+    "description": "Display title for the player.feature.cast feature flag."
+  },
+  "flagPlayerFeatureCastDescription": "Enables the top-right Cast button in the video player to stream Jellyfin movies and episodes to Chromecast and AirPlay receivers.",
+  "@flagPlayerFeatureCastDescription": {
+    "description": "Description for the player.feature.cast feature flag."
   }
 }

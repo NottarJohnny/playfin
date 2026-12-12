@@ -68,7 +68,7 @@ final class PlayerLoadingOverlayWidget extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  CircularProgressIndicator(color: colorScheme.primary),
+                  const PlayerBufferingIndicatorWidget(),
                   const SizedBox(height: OpenfinSpacing.small),
                   Text(
                     l10n.playerBufferingLabel,

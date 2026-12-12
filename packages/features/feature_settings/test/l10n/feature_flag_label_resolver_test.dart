@@ -109,5 +109,55 @@ void main() {
         }
       },
     );
+
+    // Context: Resolving localized title and description for the player.feature.cast capability flag in English and French.
+    // Expected result: Returns distinct, non-empty EN and FR localized copy that does not fall back to raw flag IDs or translation keys.
+    test('resolveTitleAndDescription_playerFeatureCast_returnsEnAndFrCopy', () {
+      final FeatureFlagDefinition castFlagDefinition = FeatureFlagDefinition(
+        id: FeatureFlagIds.playerFeatureCast,
+        titleKey: 'flagPlayerFeatureCastTitle',
+        descriptionKey: 'flagPlayerFeatureCastDescription',
+        scope: FeatureFlagScope.capability,
+        lifecycle: FeatureFlagLifecycle.permanent,
+        defaultEnabled: true,
+      );
+
+      final FeatureSettingsLocalizations englishLocalizations =
+          FeatureSettingsLocalizationsEn();
+      final FeatureSettingsLocalizations frenchLocalizations =
+          FeatureSettingsLocalizationsFr();
+
+      final String englishTitle = FeatureFlagLabelResolver.resolveTitle(
+        localizations: englishLocalizations,
+        definition: castFlagDefinition,
+      );
+      final String englishDescription =
+          FeatureFlagLabelResolver.resolveDescription(
+            localizations: englishLocalizations,
+            definition: castFlagDefinition,
+          );
+      final String frenchTitle = FeatureFlagLabelResolver.resolveTitle(
+        localizations: frenchLocalizations,
+        definition: castFlagDefinition,
+      );
+      final String frenchDescription =
+          FeatureFlagLabelResolver.resolveDescription(
+            localizations: frenchLocalizations,
+            definition: castFlagDefinition,
+          );
+
+      expect(englishTitle.trim(), isNotEmpty);
+      expect(englishTitle, isNot(castFlagDefinition.id));
+      expect(englishTitle, isNot(castFlagDefinition.titleKey));
+      expect(englishDescription.trim(), isNotEmpty);
+      expect(englishDescription, isNot(castFlagDefinition.descriptionKey));
+
+      expect(frenchTitle.trim(), isNotEmpty);
+      expect(frenchTitle, isNot(castFlagDefinition.id));
+      expect(frenchTitle, isNot(castFlagDefinition.titleKey));
+      expect(frenchDescription.trim(), isNotEmpty);
+      expect(frenchDescription, isNot(castFlagDefinition.descriptionKey));
+      expect(frenchDescription, isNot(englishDescription));
+    });
   });
 }

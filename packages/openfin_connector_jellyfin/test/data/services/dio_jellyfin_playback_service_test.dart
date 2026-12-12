@@ -670,5 +670,119 @@ void main() {
         expect(unauthorizedResult.status, ResultStatus.unauthorized);
       },
     );
+
+    // Context: getPlaybackInfo is called with profileTarget set to JellyfinPlaybackProfileTarget.googleCast.
+    // Expected result: Sends the Chromecast DeviceProfile named "Openfin Google Cast" with MP4/WebM direct play and WebVTT subtitles.
+    test(
+      'getPlaybackInfo_googleCastProfileTarget_sendsChromecastDeviceProfile',
+      () async {
+        Map<String, Object?>? capturedBody;
+        final StubJellyfinHttpClientAdapter adapter =
+            StubJellyfinHttpClientAdapter((
+              RequestOptions options,
+              Map<String, Object?>? body,
+            ) async {
+              capturedBody = body;
+              return StubJellyfinHttpClientAdapter.jsonResponse(
+                statusCode: 200,
+                body: const <String, Object?>{
+                  'PlaySessionId': 'session-cast-1',
+                  'MediaSources': <Object?>[
+                    <String, Object?>{
+                      'Id': 'src-mp4',
+                      'Name': 'Movie 1080p',
+                      'Container': 'mp4',
+                      'SupportsDirectPlay': true,
+                      'SupportsDirectStream': true,
+                      'SupportsTranscoding': true,
+                      'MediaStreams': <Object?>[],
+                    },
+                  ],
+                },
+              );
+            });
+
+        final DioJellyfinPlaybackService service = DioJellyfinPlaybackService(
+          httpClientAdapter: adapter,
+        );
+
+        final ObjectResult<JellyfinPlaybackInfo> result = await service
+            .getPlaybackInfo(
+              const GetJellyfinPlaybackInfoRequest(
+                serverUrl: serverUrl,
+                userId: userId,
+                deviceId: deviceId,
+                accessToken: accessToken,
+                itemId: 'movie-1',
+                profileTarget: JellyfinPlaybackProfileTarget.googleCast,
+              ),
+            );
+
+        expect(result.isSuccess, isTrue);
+        final Map<Object?, Object?> deviceProfile =
+            capturedBody!['DeviceProfile']! as Map<Object?, Object?>;
+        expect(deviceProfile['Name'], 'Openfin Google Cast');
+        final List<Object?> directPlayProfiles =
+            deviceProfile['DirectPlayProfiles']! as List<Object?>;
+        expect(directPlayProfiles, hasLength(2));
+      },
+    );
+
+    // Context: getPlaybackInfo is called with profileTarget set to JellyfinPlaybackProfileTarget.airPlay.
+    // Expected result: Sends the Apple AirPlay DeviceProfile named "Openfin AirPlay" with Apple container/codec profiles.
+    test(
+      'getPlaybackInfo_airPlayProfileTarget_sendsAirPlayDeviceProfile',
+      () async {
+        Map<String, Object?>? capturedBody;
+        final StubJellyfinHttpClientAdapter adapter =
+            StubJellyfinHttpClientAdapter((
+              RequestOptions options,
+              Map<String, Object?>? body,
+            ) async {
+              capturedBody = body;
+              return StubJellyfinHttpClientAdapter.jsonResponse(
+                statusCode: 200,
+                body: const <String, Object?>{
+                  'PlaySessionId': 'session-airplay-1',
+                  'MediaSources': <Object?>[
+                    <String, Object?>{
+                      'Id': 'src-mp4',
+                      'Name': 'Movie 4K',
+                      'Container': 'mp4',
+                      'SupportsDirectPlay': true,
+                      'SupportsDirectStream': true,
+                      'SupportsTranscoding': true,
+                      'MediaStreams': <Object?>[],
+                    },
+                  ],
+                },
+              );
+            });
+
+        final DioJellyfinPlaybackService service = DioJellyfinPlaybackService(
+          httpClientAdapter: adapter,
+        );
+
+        final ObjectResult<JellyfinPlaybackInfo> result = await service
+            .getPlaybackInfo(
+              const GetJellyfinPlaybackInfoRequest(
+                serverUrl: serverUrl,
+                userId: userId,
+                deviceId: deviceId,
+                accessToken: accessToken,
+                itemId: 'movie-1',
+                profileTarget: JellyfinPlaybackProfileTarget.airPlay,
+              ),
+            );
+
+        expect(result.isSuccess, isTrue);
+        final Map<Object?, Object?> deviceProfile =
+            capturedBody!['DeviceProfile']! as Map<Object?, Object?>;
+        expect(deviceProfile['Name'], 'Openfin AirPlay');
+        final List<Object?> directPlayProfiles =
+            deviceProfile['DirectPlayProfiles']! as List<Object?>;
+        expect(directPlayProfiles, hasLength(1));
+      },
+    );
   });
 }

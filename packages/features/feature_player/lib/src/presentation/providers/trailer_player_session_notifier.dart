@@ -264,7 +264,12 @@ final class TrailerPlayerSessionNotifier
     );
     final ObjectResult<ResolvedTrailerStream> streamResult =
         await resolverService.resolveTrailerStream(
-          ResolveTrailerStreamRequest(trailer: intent.trailer),
+          ResolveTrailerStreamRequest(
+            trailer: intent.trailer,
+            // Explicitly document the 1080p fullscreen target ceiling.
+            // ignore: avoid_redundant_argument_values
+            maxVideoHeight: fullscreenMaxVideoHeight,
+          ),
         );
 
     if (_isClosed || !ref.mounted || currentGeneration != _loadGeneration) {

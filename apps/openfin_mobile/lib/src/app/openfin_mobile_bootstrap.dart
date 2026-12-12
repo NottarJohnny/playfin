@@ -92,6 +92,8 @@ abstract final class OpenfinMobileBootstrap {
         DioJellyfinRecommendationSeedService();
     final OpenfinPlayerEngineFactory resolvedPlayerEngineFactory =
         playerEngineFactory ?? const MediaKitPlayerEngineFactory();
+    final OpenfinPlayerEngineFactory resolvedTrailerPlayerEngineFactory =
+        playerEngineFactory ?? const HybridTrailerPlayerEngineFactory();
     final PlayerDeviceControlService resolvedPlayerDeviceControlService =
         playerDeviceControlService ?? MobilePlayerDeviceControlService();
     final PlayerCastService resolvedPlayerCastService =
@@ -104,6 +106,16 @@ abstract final class OpenfinMobileBootstrap {
           PlayerVideoFitMode videoFit,
           SubtitleAppearancePreferences subtitlePreferences,
         ) {
+          if (engine is HybridTrailerPlayerEngine) {
+            return TrailerVideoSurfaceWidget(
+              engine: engine,
+              videoFit: videoFit,
+              subtitlePreferences: subtitlePreferences,
+            );
+          }
+          if (engine is YoutubeIframePlayerEngine) {
+            return YoutubeIframeVideoSurfaceWidget(engine: engine);
+          }
           if (engine is MediaKitPlayerEngine) {
             return MediaKitVideoSurfaceWidget(
               engine: engine,
@@ -115,7 +127,7 @@ abstract final class OpenfinMobileBootstrap {
         };
     final TrailerStreamResolverService resolvedTrailerStreamResolverService =
         trailerStreamResolverService ??
-        const YoutubeExplodeTrailerStreamResolverService();
+        const DirectTrailerStreamResolverService();
     final ExternalUrlLauncherService resolvedExternalUrlLauncherService =
         externalUrlLauncherService ?? const UrlLauncherExternalUrlService();
     final SeerrConnectionService resolvedSeerrConnectionService =
@@ -254,7 +266,7 @@ abstract final class OpenfinMobileBootstrap {
           );
           return (
             streamResolverService: resolvedTrailerStreamResolverService,
-            playerEngineFactory: resolvedPlayerEngineFactory,
+            playerEngineFactory: resolvedTrailerPlayerEngineFactory,
             focusCoordinator: focusCoordinator,
             videoSurfaceBuilder:
                 (BuildContext context, OpenfinPlayerEngine engine) =>
@@ -303,6 +315,9 @@ abstract final class OpenfinMobileBootstrap {
         ),
         playerEngineFactoryProvider.overrideWithValue(
           resolvedPlayerEngineFactory,
+        ),
+        trailerPlayerEngineFactoryProvider.overrideWithValue(
+          resolvedTrailerPlayerEngineFactory,
         ),
         playerDeviceControlServiceProvider.overrideWithValue(
           resolvedPlayerDeviceControlService,
@@ -502,7 +517,7 @@ abstract final class OpenfinMobileBootstrap {
           );
           return (
             streamResolverService: resolvedTrailerStreamResolverService,
-            playerEngineFactory: resolvedPlayerEngineFactory,
+            playerEngineFactory: resolvedTrailerPlayerEngineFactory,
             focusCoordinator: focusCoordinator,
             videoSurfaceBuilder:
                 (BuildContext context, OpenfinPlayerEngine engine) =>

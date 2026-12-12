@@ -343,6 +343,9 @@ final class AmbientTrailerPlaybackController {
         expectedGeneration: expectedGeneration,
       ),
     );
+    // Notify host widgets immediately so the underlying video/WebView surface
+    // mounts (hidden at opacity 0.0) before `openMedia` begins decoding.
+    _emitState(_currentState.copyWith(hasActiveEngine: true));
 
     // Step 4: Open stream muted, looping seamlessly, and scaled with `cover`
     // to fill the 16:9 ambient header without letterboxing.

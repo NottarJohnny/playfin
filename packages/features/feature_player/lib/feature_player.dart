@@ -38,6 +38,7 @@ export 'src/presentation/providers/player_session_notifier.dart';
 export 'src/presentation/providers/player_subtitle_preferences_provider.dart';
 export 'src/presentation/providers/player_video_surface_builder_provider.dart';
 export 'src/presentation/providers/trailer_capability_enabled_provider.dart';
+export 'src/presentation/providers/trailer_player_engine_factory_provider.dart';
 export 'src/presentation/providers/trailer_player_session_notifier.dart';
 export 'src/presentation/providers/trailer_stream_resolver_service_provider.dart';
 export 'src/presentation/state/player_session_view_state.dart';

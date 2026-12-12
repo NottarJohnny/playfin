@@ -99,22 +99,29 @@ final class _StandardPosterMediaDetailWidgetState
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            if (showAmbientHeader) ...<Widget>[
+            if (showAmbientHeader)
               MediaDetailAmbientHeaderWidget(
                 key: _ambientHeaderKey,
                 backdropUrl: contract.backdropUrl,
                 fallbackIcon: contract.fallbackIcon,
                 ambientHeaderData: contract.ambientTrailerHeader,
+                overlayChild: MediaDetailPosterHeaderWidget(
+                  title: contract.title,
+                  posterUrl: contract.posterUrl,
+                  fallbackIcon: contract.fallbackIcon,
+                  tagline: contract.tagline,
+                  primaryPills: contract.primaryPills,
+                  onDarkScrim: true,
+                ),
+              )
+            else
+              MediaDetailPosterHeaderWidget(
+                title: contract.title,
+                posterUrl: contract.posterUrl,
+                fallbackIcon: contract.fallbackIcon,
+                tagline: contract.tagline,
+                primaryPills: contract.primaryPills,
               ),
-              const SizedBox(height: OpenfinSpacing.medium),
-            ],
-            MediaDetailPosterHeaderWidget(
-              title: contract.title,
-              posterUrl: contract.posterUrl,
-              fallbackIcon: contract.fallbackIcon,
-              tagline: contract.tagline,
-              primaryPills: contract.primaryPills,
-            ),
             if (hasResumeProgress) ...<Widget>[
               const SizedBox(height: OpenfinSpacing.medium),
               GlassProgressBarWidget(

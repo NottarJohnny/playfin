@@ -8,7 +8,7 @@ import '../../domain/trailer_player_error_kind.dart';
 import '../state/trailer_player_view_state.dart';
 import 'external_url_launcher_service_provider.dart';
 import 'player_device_control_service_provider.dart';
-import 'player_engine_factory_provider.dart';
+import 'trailer_player_engine_factory_provider.dart';
 import 'trailer_stream_resolver_service_provider.dart';
 
 /// Auto-disposed family provider managing a single fullscreen **Watch Trailer**
@@ -64,7 +64,7 @@ final class TrailerPlayerSessionNotifier
 
   @override
   TrailerPlayerViewState build() {
-    _engine = ref.read(playerEngineFactoryProvider).createEngine();
+    _engine = ref.read(trailerPlayerEngineFactoryProvider).createEngine();
     // Capture device control service synchronously so `_cleanupResources` can
     // still release wakelock after `ref.onDispose` without calling `ref.read`
     // on a disposed Ref.
@@ -323,13 +323,18 @@ final class TrailerPlayerSessionNotifier
     }
     if (engineState.status == PlayerEngineStatus.error) {
       unawaited(_setWakelock(false));
+      final TrailerPlayerErrorKind resolvedErrorKind =
+          intent.trailer.isJellyfinLocal
+          ? _inferJellyfinEngineErrorKind(engineState.error)
+          : (engineState.error?.code ==
+                    OpenfinErrorCodes.trailerStreamRestricted
+                ? TrailerPlayerErrorKind.restricted
+                : TrailerPlayerErrorKind.streamUnavailable);
       state = state.copyWith(
         engineState: engineState,
         isInitializing: false,
         isHudVisible: true,
-        errorKind: intent.trailer.isJellyfinLocal
-            ? _inferJellyfinEngineErrorKind(engineState.error)
-            : TrailerPlayerErrorKind.streamUnavailable,
+        errorKind: resolvedErrorKind,
       );
       return;
     }

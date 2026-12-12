@@ -128,19 +128,6 @@ final class MediaKitPlayerEngine implements OpenfinPlayerEngine {
       }
       await _setNativeSubtitleVisibility(false);
 
-      // WHY: Adaptive HD YouTube trailers split video and audio into separate
-      // URLs. Setting `audio-files` before `_player.open(...)` tells `libmpv`
-      // to synchronize the external audio track natively; clearing `audio-files`
-      // to `''` on regular opens ensures a previous trailer's audio stream can
-      // never bleed into a subsequent Jellyfin movie or episode.
-      final String? trimmedExternalAudioUrl = request.externalAudioUrl?.trim();
-      if (trimmedExternalAudioUrl != null &&
-          trimmedExternalAudioUrl.isNotEmpty) {
-        await _setNativeProperty('audio-files', trimmedExternalAudioUrl);
-      } else {
-        await _setNativeProperty('audio-files', '');
-      }
-
       final Media playableMedia = Media(
         request.streamUrl,
         httpHeaders: request.httpHeaders.isEmpty ? null : request.httpHeaders,
@@ -514,15 +501,18 @@ final class MediaKitPlayerEngine implements OpenfinPlayerEngine {
   void _attachSubscriptions() {
     _subscriptions.addAll(<StreamSubscription<Object?>>[
       _player.stream.playing.listen((bool isPlaying) {
-        if (_currentState.status == PlayerEngineStatus.error) {
-          return;
-        }
         if (isPlaying) {
           _isAwaitingInitialMediaReady = false;
           _emitState(
-            _currentState.copyWith(status: PlayerEngineStatus.playing),
+            _currentState.copyWith(
+              status: PlayerEngineStatus.playing,
+              clearError: true,
+            ),
           );
           unawaited(_applyPendingInitialSeekIfReady());
+          return;
+        }
+        if (_currentState.status == PlayerEngineStatus.error) {
           return;
         }
         if (_isAwaitingInitialMediaReady &&
@@ -649,6 +639,13 @@ final class MediaKitPlayerEngine implements OpenfinPlayerEngine {
           rawErrorMessage.trim(),
         );
         if (sanitized.isEmpty) {
+          return;
+        }
+        // WHY: `libmpv` occasionally emits non-fatal demuxer/property warnings
+        // onto `stream.error` while playback is already actively decoding.
+        // Ignoring non-fatal warnings during active playback prevents latching
+        // an unclosable error overlay over a playing video.
+        if (_player.state.playing && _currentState.duration > Duration.zero) {
           return;
         }
         _isAwaitingInitialMediaReady = false;

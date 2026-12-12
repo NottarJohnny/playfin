@@ -11,6 +11,7 @@ final class AmbientTrailerPlaybackState {
     this.status = AmbientTrailerPlaybackStatus.idle,
     this.isVideoReady = false,
     this.isMuted = true,
+    this.hasActiveEngine = false,
     this.activeTrailerKey,
   });
 
@@ -29,6 +30,10 @@ final class AmbientTrailerPlaybackState {
   /// always reset to `true` on item switch).
   final bool isMuted;
 
+  /// Whether an underlying `OpenfinPlayerEngine` has been allocated and should
+  /// be mounted (hidden at `opacity: 0.0` until [isVideoReady] becomes `true`).
+  final bool hasActiveEngine;
+
   /// Unique key of the currently bound `MediaTrailerSource`, or `null` when
   /// idle.
   final String? activeTrailerKey;
@@ -46,6 +51,7 @@ final class AmbientTrailerPlaybackState {
     AmbientTrailerPlaybackStatus? status,
     bool? isVideoReady,
     bool? isMuted,
+    bool? hasActiveEngine,
     String? activeTrailerKey,
     bool clearActiveTrailerKey = false,
   }) {
@@ -53,6 +59,7 @@ final class AmbientTrailerPlaybackState {
       status: status ?? this.status,
       isVideoReady: isVideoReady ?? this.isVideoReady,
       isMuted: isMuted ?? this.isMuted,
+      hasActiveEngine: hasActiveEngine ?? this.hasActiveEngine,
       activeTrailerKey: clearActiveTrailerKey
           ? null
           : (activeTrailerKey ?? this.activeTrailerKey),
@@ -68,12 +75,18 @@ final class AmbientTrailerPlaybackState {
         other.status == status &&
         other.isVideoReady == isVideoReady &&
         other.isMuted == isMuted &&
+        other.hasActiveEngine == hasActiveEngine &&
         other.activeTrailerKey == activeTrailerKey;
   }
 
   @override
-  int get hashCode =>
-      Object.hash(status, isVideoReady, isMuted, activeTrailerKey);
+  int get hashCode => Object.hash(
+    status,
+    isVideoReady,
+    isMuted,
+    hasActiveEngine,
+    activeTrailerKey,
+  );
 
   @override
   String toString() {
@@ -81,6 +94,7 @@ final class AmbientTrailerPlaybackState {
         'status: $status, '
         'isVideoReady: $isVideoReady, '
         'isMuted: $isMuted, '
+        'hasActiveEngine: $hasActiveEngine, '
         'activeTrailerKey: $activeTrailerKey'
         ')';
   }

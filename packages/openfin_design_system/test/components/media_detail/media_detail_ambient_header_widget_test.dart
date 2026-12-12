@@ -150,5 +150,57 @@ void main() {
         ),
       );
     });
+
+    // Context: Ambient header overlays MediaDetailPosterHeaderWidget (poster,
+    // title, tagline, tags) on top of the backdrop/video in Light theme.
+    // Expected result: Renders poster header inside the ambient header Stack
+    // with zero extra BackdropFilter layers and white onDarkScrim title color.
+    testWidgets(
+      'build_withOverlayChildInLightTheme_overlaysPosterHeaderWithZeroBlur',
+      (WidgetTester tester) async {
+        final ThemeData lightTheme = OpenfinThemeBuilder.buildThemeData(
+          configuration: const OpenfinThemeConfiguration(),
+          brightness: Brightness.light,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: lightTheme,
+            home: const Scaffold(
+              body: SingleChildScrollView(
+                child: MediaDetailAmbientHeaderWidget(
+                  ambientHeaderData: MediaDetailAmbientHeaderData(
+                    ambientVideoWidget: ColoredBox(color: Colors.black),
+                    isVideoVisible: true,
+                    isMuted: true,
+                    showMuteToggle: true,
+                    muteTooltip: 'Mute preview',
+                    unmuteTooltip: 'Unmute preview',
+                  ),
+                  overlayChild: MediaDetailPosterHeaderWidget(
+                    title: 'Dune: Part Two',
+                    tagline: 'Long live the fighters.',
+                    primaryPills: <MediaDetailPillData>[
+                      MediaDetailPillData(label: '2024'),
+                      MediaDetailPillData(label: '2h 46m'),
+                    ],
+                    onDarkScrim: true,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text('Dune: Part Two'), findsOneWidget);
+        expect(find.text('Long live the fighters.'), findsOneWidget);
+        expect(find.text('2024'), findsOneWidget);
+        expect(find.byType(MediaDetailMuteToggleWidget), findsOneWidget);
+        expect(find.byType(BackdropFilter), findsNothing);
+
+        final Text titleText = tester.widget<Text>(find.text('Dune: Part Two'));
+        expect(titleText.style?.color, equals(const Color(0xFFF5F6FA)));
+      },
+    );
   });
 }

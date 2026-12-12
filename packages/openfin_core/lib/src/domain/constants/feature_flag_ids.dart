@@ -111,4 +111,8 @@ abstract final class FeatureFlagIds {
   /// Next Episode countdown card (`dependsOnFlags: [capabilityPlayerEnabled]`).
   static const String playerFeatureAutoplayNextEpisode =
       'player.feature.autoplay_next_episode';
+
+  /// Capability flag controlling the top-right Cast button and Chromecast /
+  /// AirPlay video casting (`dependsOnFlags: [capabilityPlayerEnabled]`).
+  static const String playerFeatureCast = 'player.feature.cast';
 }

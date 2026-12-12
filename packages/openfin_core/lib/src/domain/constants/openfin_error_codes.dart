@@ -211,6 +211,31 @@ abstract final class OpenfinErrorCodes {
   static const String playerDeviceControlFailed =
       'OPENFIN_PLAYER_DEVICE_CONTROL_FAILED';
 
+  /// Video casting (Chromecast / AirPlay) is not supported on the current host
+  /// platform or build configuration.
+  static const String playerCastUnsupported = 'OPENFIN_PLAYER_CAST_UNSUPPORTED';
+
+  /// Local network or Cast discovery permission was denied by the host OS.
+  static const String playerCastPermissionDenied =
+      'OPENFIN_PLAYER_CAST_PERMISSION_DENIED';
+
+  /// Selected Cast receiver device could not be reached or refused connection.
+  static const String playerCastDeviceUnreachable =
+      'OPENFIN_PLAYER_CAST_DEVICE_UNREACHABLE';
+
+  /// Active Cast receiver failed to load or play the requested media stream.
+  static const String playerCastMediaLoadFailed =
+      'OPENFIN_PLAYER_CAST_MEDIA_LOAD_FAILED';
+
+  /// Active Cast session disconnected unexpectedly or lost its audio/video
+  /// route.
+  static const String playerCastSessionLost =
+      'OPENFIN_PLAYER_CAST_SESSION_LOST';
+
+  /// Requested Cast receiver volume was outside the valid `0.0..1.0` range.
+  static const String playerCastInvalidVolume =
+      'OPENFIN_PLAYER_CAST_INVALID_VOLUME';
+
   /// Supplied component slot identifier was empty or contained only whitespace.
   static const String invalidComponentSlotId =
       'OPENFIN_INVALID_COMPONENT_SLOT_ID';

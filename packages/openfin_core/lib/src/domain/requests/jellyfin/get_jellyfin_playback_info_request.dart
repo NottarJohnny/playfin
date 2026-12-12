@@ -1,6 +1,7 @@
 import 'package:meta/meta.dart';
 
 import '../../models/credentials/jellyfin_session_credentials.dart';
+import '../../models/jellyfin/jellyfin_playback_profile_target.dart';
 import '../../results/result_action_type.dart';
 import '../base/base_request.dart';
 
@@ -8,7 +9,9 @@ import '../base/base_request.dart';
 /// transcoding stream parameters via `POST Items/{itemId}/PlaybackInfo`.
 ///
 /// Includes optional [mediaSourceId] and [maxStreamingBitrate] fields prepared
-/// for dynamic quality & multi-version selection (`#35`).
+/// for dynamic quality & multi-version selection (`#35`), and [profileTarget]
+/// for negotiating local `libmpv` vs remote Cast (`googleCast` / `airPlay`)
+/// device profiles.
 ///
 /// ### Security Invariant
 /// [toString] always replaces [accessToken] with
@@ -29,6 +32,7 @@ final class GetJellyfinPlaybackInfoRequest extends BaseRequest {
     this.maxStreamingBitrate,
     this.maxVideoHeight,
     this.forceTranscoding = false,
+    this.profileTarget = JellyfinPlaybackProfileTarget.libmpv,
     super.correlationId,
     super.serverId,
   }) : super(actionType: ResultActionType.fetch);
@@ -75,6 +79,10 @@ final class GetJellyfinPlaybackInfoRequest extends BaseRequest {
   /// fails to initialize).
   final bool forceTranscoding;
 
+  /// Target playback client profile used to build the Jellyfin `DeviceProfile`
+  /// payload (defaults to [JellyfinPlaybackProfileTarget.libmpv]).
+  final JellyfinPlaybackProfileTarget profileTarget;
+
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) {
@@ -93,6 +101,7 @@ final class GetJellyfinPlaybackInfoRequest extends BaseRequest {
         other.maxStreamingBitrate == maxStreamingBitrate &&
         other.maxVideoHeight == maxVideoHeight &&
         other.forceTranscoding == forceTranscoding &&
+        other.profileTarget == profileTarget &&
         other.correlationId == correlationId &&
         other.serverId == serverId;
   }
@@ -111,6 +120,7 @@ final class GetJellyfinPlaybackInfoRequest extends BaseRequest {
     maxStreamingBitrate,
     maxVideoHeight,
     forceTranscoding,
+    profileTarget,
     correlationId,
     serverId,
   );
@@ -129,7 +139,8 @@ final class GetJellyfinPlaybackInfoRequest extends BaseRequest {
         'mediaSourceId: $mediaSourceId, '
         'maxStreamingBitrate: $maxStreamingBitrate, '
         'maxVideoHeight: $maxVideoHeight, '
-        'forceTranscoding: $forceTranscoding'
+        'forceTranscoding: $forceTranscoding, '
+        'profileTarget: $profileTarget'
         ')';
   }
 }
